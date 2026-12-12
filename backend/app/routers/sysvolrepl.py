@@ -151,7 +151,10 @@ def _pdc(ad: AD):
 def _need_ssh(rec, what):
     if rec.get("type") == "windows":
         raise HTTPException(400, f"{rec['host']} is a Windows DC: SYSVOL is replicated by DFS-R there")
-    if not rec.get("id") or not (rec.get("ssh") or {}).get("enabled"):
+    if not rec.get("id"):
+        raise HTTPException(409, f"No console entry is for {rec['host']} ({what}). In Settings > Domain controllers, add it, "
+                                 "or set the host of the entry for that DC to this name or its IP address.")
+    if not (rec.get("ssh") or {}).get("enabled"):
         raise HTTPException(409, f"Needs SSH to {rec['host']} ({what}). Add it in Settings > Domain controllers.")
 
 

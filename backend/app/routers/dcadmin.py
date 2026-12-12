@@ -55,6 +55,7 @@ def health(request: Request):
                 "synchronized": (root.get("isSynchronized") or [""])[0] == "TRUE",
                 "gc": (root.get("isGlobalCatalogReady") or [""])[0] == "TRUE",
                 "dns_host": (root.get("dnsHostName") or [""])[0],
+                "ambiguous": dcstore.ambiguous(dc),
                 "time": adutil.gentime_to_iso((root.get("currentTime") or [""])[0]),
                 "dc_level": (root.get("domainControllerFunctionality") or [None])[0]}
 

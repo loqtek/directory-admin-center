@@ -603,7 +603,7 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                          "ssh": {"enabled": True, "host": b.host, "port": b.port, "username": b.username, "auth": b.auth,
                                  "password": b.password, "private_key": b.private_key, "passphrase": b.passphrase,
                                  "sudo": b.sudo, "host_key": b.host_key}})
-            existing = next((d for d in dcstore.list_dcs() if d["host"].lower() == fqdn.lower()), None)
+            existing = dcstore.match_host(fqdn)
             if existing:
                 data["id"], data["name"] = existing["id"], existing["name"]
             dc_id = dcstore.save_dc(data)

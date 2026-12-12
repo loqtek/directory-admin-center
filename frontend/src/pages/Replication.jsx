@@ -66,7 +66,9 @@ function PairDetails({ pair, dcInfo, onReplicate, busy }) {
           { key: 'last_attempt', label: 'Last attempt', render: (r) => fmtDate(r.last_attempt) || '—' },
           { key: 'result', label: 'Last result', render: (r) => (r.result ? <Tooltip content={`Error ${r.result} (0x${r.result.toString(16).toUpperCase()})`} relationship="label"><span style={{ color: tokens.colorPaletteRedForeground1 }}>{r.result_text}</span></Tooltip> : 'Success') },
           { key: 'x', label: '', render: (r) => (
-            <Tooltip relationship="label" content={dest?.ssh ? `Pull ${partitionName(r.partition)} from ${r.source} now` : 'Needs SSH to the destination DC (Settings > Domain controllers)'}>
+            <Tooltip relationship="label" content={dest?.ssh ? `Pull ${partitionName(r.partition)} from ${r.source} now`
+              : dest && !dest.configured ? `No console entry is for ${dest.host}. Add it, or set an existing entry's host to this name or its IP address (Settings > Domain controllers).`
+                : 'Needs SSH to the destination DC (Settings > Domain controllers)'}>
               <Button size="small" icon={<PlayRegular />} disabled={!dest?.ssh || !!busy} onClick={() => onReplicate(r)}>Replicate now</Button>
             </Tooltip>
           ) },
@@ -152,7 +154,7 @@ function Status() {
     const dest = dcInfo[l.destination];
     setBusy(`${l.destination}|${l.source}|${l.partition}`);
     try {
-      const r = await api.post('/api/replication/replicate', { dc_id: dest.dc_id, source_host: l.source_host || l.source_dns, partition: l.partition });
+      const r = await api.post('/api/replication/replicate', { dc_id: dest.dc_id, dest_host: dest.host, source_host: l.source_host || l.source_dns, partition: l.partition });
       notify.success(`Replicated ${l.source} → ${l.destination}`, r.output.slice(-300));
       reload();
     } catch (e) { notify.error(e); } finally { setBusy(null); }
@@ -270,7 +272,7 @@ function Topology() {
     setRunning((r) => ({ ...r, [dc.ntds_dn]: 'kcc' }));
     notify.info(`Running the KCC on ${dc.name}…`, 'This recalculates its replication connections and can take up to a minute.');
     try {
-      const r = await api.post('/api/replication/kcc', { dc_id: dc.dc_id });
+      const r = await api.post('/api/replication/kcc', { dc_id: dc.dc_id, dest_host: dc.host });
       setKccResult({ dc: dc.name, ok: true, output: r.output });
       reload();
     } catch (e) {
@@ -306,7 +308,7 @@ function Topology() {
             <Card key={dc.ntds_dn}>
               <CardHeader header={<Text weight="semibold">{dc.name} <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{dc.host} · {dc.site}</Text></Text>}
                 description={!dc.configured ? 'Not added in Settings > Domain controllers (status is still read using the connected DC\'s LDAP settings)' : undefined}
-                action={<Tooltip relationship="label" content={dc.ssh ? 'Recalculate this DC\'s replication connections now' : 'Needs SSH to this DC'}>
+                action={<Tooltip relationship="label" content={dc.ssh ? 'Recalculate this DC\'s replication connections now' : dc.configured ? 'Needs SSH to this DC' : `No console entry is for ${dc.host}: add it, or set an existing entry's host to this name or its IP address`}>
                   <Button size="small" icon={running[dc.ntds_dn] === 'kcc' ? <Spinner size="extra-tiny" /> : <BranchForkRegular />}
                     disabled={!dc.ssh || !!running[dc.ntds_dn]} onClick={() => kcc(dc)}>{running[dc.ntds_dn] === 'kcc' ? 'Running KCC…' : 'Run KCC'}</Button></Tooltip>} />
               <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>

@@ -180,16 +180,16 @@ def topology(ad: AD) -> dict:
 # ------------------------------------------------------------------ status
 def _dc_record_for(host: str, template: dict) -> dict:
     """The console's config for a DC found in AD, or one derived from the session DC's LDAP settings."""
-    for d in dcstore.list_dcs(False):
-        if d["host"].lower() == (host or "").lower():
-            return d
-    rec = {k: template.get(k) for k in ("port", "use_ssl", "start_tls", "verify_tls", "ca_cert", "type", "domain")}
+    found = dcstore.match_host(host, dcstore.list_dcs(False))
+    if found:
+        return found
+    rec ={k: template.get(k) for k in ("port", "use_ssl", "start_tls", "verify_tls", "ca_cert", "type", "domain")}
     rec.update({"id": None, "name": host.split(".")[0].upper(), "host": host, "ssh": {"enabled": False}})
     return rec
 
 
-def _inbound(session, dc_rec: dict, names: dict) -> dict:
-    out = {"dc": dc_rec["name"], "host": dc_rec["host"], "configured": dc_rec.get("id") is not None,
+def _inbound(session, dc_rec: dict, names: dict, ad_host: str = "") -> dict:
+    out = {"dc": dc_rec["name"], "host": ad_host or dc_rec["host"], "configured": dc_rec.get("id") is not None,
            "dc_id": dc_rec.get("id"), "ssh": bool((dc_rec.get("ssh") or {}).get("enabled")),
            "ok": False, "error": None, "partners": []}
     try:
@@ -279,9 +279,9 @@ def status(request: Request, ad: AD = Depends(ad_dep)):
     topo = topology(ad)
     names = topo["by_guid"]
     site_of = {d["name"]: d["site"] for d in topo["dcs"]}
-    targets = [_dc_record_for(s["host"], ad.dc) for s in topo["dcs"] if s["host"]]
+    targets = [(s["host"], _dc_record_for(s["host"], ad.dc)) for s in topo["dcs"] if s["host"]]
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(targets)))) as ex:
-        results = list(ex.map(lambda d: _inbound(ad.session, d, names), targets))
+        results = list(ex.map(lambda t: _inbound(ad.session, t[1], names, t[0]), targets))
     now = dt.datetime.now(dt.timezone.utc)
     links = []
     for r in results:
@@ -384,12 +384,14 @@ def replication_test(request: Request, ad: AD = Depends(ad_dep)):
                                    "adminDescription": "Used by Directory Admin Center's replication test. Safe to delete."})
     started = time.time()
     topo = topology(ad)
-    others = [_dc_record_for(s["host"], ad.dc) for s in topo["dcs"]
-              if s["host"] and s["host"].lower() != ad.dc["host"].lower()]
+    here = (ad.info.get("dns_host") or ad.dc["host"]).lower()
+    others = [(s["host"], _dc_record_for(s["host"], ad.dc)) for s in topo["dcs"]
+              if s["host"] and s["host"].lower() not in (here, ad.dc["host"].lower())]
     timeout = 120
 
-    def poll(rec):
-        out = {"dc": rec["name"], "host": rec["host"], "seconds": None, "error": None}
+    def poll(item):
+        ad_host, rec = item
+        out = {"dc": rec["name"], "host": ad_host, "seconds": None, "error": None}
         try:
             other = open_ad_on(ad.session, rec)
         except Exception as e:
@@ -421,9 +423,9 @@ def replication_test(request: Request, ad: AD = Depends(ad_dep)):
 def get_topology(ad: AD = Depends(ad_dep)):
     t = topology(ad)
     t.pop("by_guid", None)
-    configured = {d["host"].lower(): d for d in dcstore.list_dcs()}
+    configured = dcstore.list_dcs()
     for s in t["dcs"]:
-        c = configured.get((s["host"] or "").lower())
+        c = dcstore.match_host(s["host"], configured)
         s["configured"] = bool(c)
         s["dc_id"] = c["id"] if c else None
         s["ssh"] = bool(c and c["ssh"].get("enabled"))
@@ -509,52 +511,61 @@ class ReplicateIn(BaseModel):
     dc_id: int                # destination DC (must have SSH)
     source_host: str          # source DC DNS name
     partition: str
+    dest_host: str = ""       # destination's name in AD (the console entry may hold an IP address)
 
 
 @router.post("/replicate")
 def replicate_now(body: ReplicateIn, request: Request, ad: AD = Depends(ad_dep)):
     from ..remote import samba_tool_cmd
     dc = _dc_or_404(body.dc_id)
+    dest = dc["host"]
+    if body.dest_host and (m := dcstore.match_host(body.dest_host)) and m["id"] == dc["id"]:
+        dest = body.dest_host
     s = ad.session
     user, pw = ((s.upn or s.username), s.password()) if s.kind == "ad" else (None, None)
     import shlex
     try:
         with Remote(dc) as r:
             if r.windows:
-                res = r.ps_check(f"repadmin /replicate {dc['host']} {body.source_host} \"{body.partition}\"")
+                res = r.ps_check(f"repadmin /replicate {dest} {body.source_host} \"{body.partition}\"")
             else:
                 if not user:
                     raise HTTPException(400, "Replicate now on Samba runs samba-tool as you; local users can't use it")
                 cmd, stdin = samba_tool_cmd(
-                    f"drs replicate {shlex.quote(dc['host'])} {shlex.quote(body.source_host)} {shlex.quote(body.partition)}",
+                    f"drs replicate {shlex.quote(dest)} {shlex.quote(body.source_host)} {shlex.quote(body.partition)}",
                     user, pw)
                 res = r.check(cmd, stdin, timeout=600)
     except RemoteError as e:
-        audit(ad, "replication.replicate", f"{body.source_host} -> {dc['host']}", False, {"partition": body.partition, "error": e.message})
+        audit(ad, "replication.replicate", f"{body.source_host} -> {dest}", False, {"partition": body.partition, "error": e.message})
         raise HTTPException(e.status, e.message)
-    audit(ad, "replication.replicate", f"{body.source_host} -> {dc['host']}", True, {"partition": body.partition})
+    audit(ad, "replication.replicate", f"{body.source_host} -> {dest}", True, {"partition": body.partition})
     return {"ok": True, "output": (res.get("stdout") or "") + (res.get("stderr") or "")}
 
 
 class KccIn(BaseModel):
     dc_id: int
+    dest_host: str = ""       # the DC's name in AD (the console entry may hold an IP address)
 
 
 @router.post("/kcc")
 def run_kcc(body: KccIn, ad: AD = Depends(ad_dep)):
     from ..remote import samba_tool_cmd
+    import shlex
     dc = _dc_or_404(body.dc_id)
+    dest = dc["host"]
+    if body.dest_host and (m := dcstore.match_host(body.dest_host)) and m["id"] == dc["id"]:
+        dest = body.dest_host
     s = ad.session
     try:
         with Remote(dc) as r:
             if r.windows:
-                res = r.ps_check(f"repadmin /kcc {dc['host']}")
+                res = r.ps_check(f"repadmin /kcc {dest}")
             else:
-                cmd, stdin = samba_tool_cmd(f"drs kcc {dc['host']}", s.upn or s.username, s.password())
+                cmd, stdin = samba_tool_cmd(f"drs kcc {shlex.quote(dest)}", s.upn or s.username, s.password())
                 res = r.check(cmd, stdin, timeout=300)
     except RemoteError as e:
         raise HTTPException(e.status, e.message)
-    audit(ad, "replication.kcc", dc["host"], True)
+    audit(ad, "replication.kcc", dest, True)
     return {"ok": True, "output": (res.get("stdout") or "") + (res.get("stderr") or "")}
 
 

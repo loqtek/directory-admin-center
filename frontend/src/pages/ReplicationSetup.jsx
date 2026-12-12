@@ -114,7 +114,7 @@ export function SysvolReplication() {
               { key: 'x', label: '', render: (r) => {
                 if (r.type === 'windows' || (r.is_pdc && !r.ssh)) return null;
                 if (r.is_pdc) return <Button size="small" icon={<ShieldKeyholeRegular />} disabled={!!busy} onClick={() => setTestFor(r)}>Test</Button>;
-                if (!r.ssh) return <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Needs SSH (Settings &gt; Domain controllers)</Text>;
+                if (!r.ssh) return <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{r.configured ? 'Needs SSH (Settings > Domain controllers)' : `No console entry for ${r.host} (Settings > Domain controllers)`}</Text>;
                 return (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {r.installed ? (

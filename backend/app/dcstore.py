@@ -1,4 +1,9 @@
 """Domain controller configuration store (multi-DC support)."""
+import ipaddress
+import socket
+import threading
+import time
+
 from . import config, crypto, db
 
 SECRET_SSH_FIELDS = ("password", "private_key", "passphrase")
@@ -54,6 +59,66 @@ def list_dcs(include_disabled=True):
 def get_dc(dc_id: int):
     d = db.doc_get("dcs", int(dc_id))
     return _defaults(d) if d else None
+
+
+_dns_cache: dict = {}
+_dns_lock = threading.Lock()
+
+
+def resolve(host: str) -> frozenset:
+    """The IPv4/IPv6 addresses a host name points at (an IP address stands for itself). Cached for a minute."""
+    host = (host or "").strip().lower()
+    if not host:
+        return frozenset()
+    try:
+        return frozenset({str(ipaddress.ip_address(host))})
+    except ValueError:
+        pass
+    with _dns_lock:
+        hit = _dns_cache.get(host)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    try:
+        ips = frozenset(i[4][0] for i in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP))
+    except OSError:
+        ips = frozenset()
+    with _dns_lock:
+        _dns_cache[host] = (time.time(), ips)
+    return ips
+
+
+def ambiguous(dc: dict) -> bool:
+    """True when the entry's host could be any of several DCs: the domain name itself, or a name with
+    several addresses (round-robin). LDAP and SSH may then reach a different DC each time."""
+    host = (dc.get("host") or "").lower()
+    if host and host == (dc.get("domain") or "").lower():
+        return True
+    return len({ip for ip in resolve(host) if ":" not in ip}) > 1
+
+
+def match_host(host: str, dcs: list | None = None):
+    """The console entry for a DC that AD names `host` (its dNSHostName). Entries may have been added by IP
+    address or another name, so after the exact name this tries the SSH host, then the IP address. Entries
+    whose host points at several DCs never match by address: they can't be told apart."""
+    host = (host or "").strip().lower()
+    if not host:
+        return None
+    dcs = list_dcs() if dcs is None else dcs
+    for key in (lambda d: d.get("host"), lambda d: (d.get("ssh") or {}).get("host")):
+        hit = next((d for d in dcs if (key(d) or "").strip().lower() == host), None)
+        if hit:
+            return hit
+    ips = resolve(host)
+    if not ips:
+        return None
+    hits = []
+    for d in dcs:
+        if ambiguous(d):
+            continue
+        mine = resolve(d.get("host")) | resolve((d.get("ssh") or {}).get("host"))
+        if mine and mine & ips:
+            hits.append(d)
+    return hits[0] if len(hits) == 1 else None
 
 
 def default_dc():

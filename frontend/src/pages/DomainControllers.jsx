@@ -207,6 +207,13 @@ export default function DomainControllers() {
       ]}>
       {connecting && <ConnectDcDialog onClose={() => setConnecting(false)} onConnected={(d) => { setConnecting(false); notify.success(`${d.name} connected`); health.reload(); refresh(); }} />}
       <ErrorBar error={health.error} />
+      {dcs.filter((d) => d.ambiguous).map((d) => (
+        <Info key={d.id} intent="warning" title={`${d.name} doesn't point at one specific DC`}>
+          Its host, {d.host}, {d.host.toLowerCase() === (d.domain || '').toLowerCase() ? 'is the domain name, which' : ''} leads to every domain controller, so LDAP and SSH can reach a different DC each time,
+          and replication, SYSVOL and DC removal can't tell which DC this entry is (they show it as needing SSH).
+          In Settings &gt; Domain controllers, change its host{d.ssh ? ' and SSH host' : ''} to that DC's own name (like dc01.{d.domain || 'example.com'}) or its IP address.
+        </Info>
+      ))}
       <DataTable rows={dcs} loading={health.loading} getKey={(r) => r.id} onOpen={(r) => setSelected(r.id)}
         columns={[
           { key: 'name', label: 'Name', primary: true, render: (r) => <span>{r.name}{me.dc?.id === r.id && <Badge appearance="tint" color="brand" style={{ marginLeft: 6 }}>Connected</Badge>}{r.default && <Badge appearance="outline" style={{ marginLeft: 6 }}>Default</Badge>}</span> },

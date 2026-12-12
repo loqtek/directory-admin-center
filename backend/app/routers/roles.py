@@ -203,7 +203,7 @@ def preflight_checks(ad: AD, body: PlanIn) -> dict:
     if target["reachable"]:
         # 3. target replication health for the partitions the roles live in
         names = topology(ad)["by_guid"]
-        inbound = _inbound(ad.session, _dc_record_for(target["host"], ad.dc), names)
+        inbound = _inbound(ad.session, _dc_record_for(target["host"], ad.dc), names, target["host"])
         parts = {ROLE_INFO[r][2] for r in moving}
         rel = [p for p in inbound["partners"] if any(_partition_kind(p["partition"], ad) == k for k in parts)]
         fails = [p for p in rel if p["consecutive_failures"] or p["result"]]

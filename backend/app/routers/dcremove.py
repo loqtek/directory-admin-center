@@ -381,8 +381,9 @@ def _run(job, session, b: RemoveIn, facts: dict):
         # 5. console
         with _Step(job, "console") as s:
             gone = []
+            entry = dcstore.match_host(host)
             for d in dcstore.list_dcs():
-                if d["host"].lower() == host.lower():
+                if entry and d["id"] == entry["id"]:
                     was_default = d.get("default")
                     db.doc_delete("dcs", d["id"])
                     gone.append(d["name"])
