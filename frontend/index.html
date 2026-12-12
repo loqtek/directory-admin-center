@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Directory Admin Center</title>
+    <style>
+      html, body, #root { height: 100%; margin: 0; }
+      body { font-family: 'Segoe UI', 'Segoe UI Web (West European)', -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', sans-serif; }
+    </style>
+    <style>
+      /* buttons in a card's header stay on one line */
+      .fui-Button, .fui-Badge { white-space: nowrap; }
+      .fui-Badge { flex-shrink: 0; }
+      /* tab rows wrap onto a second line in narrow windows instead of running off the page */
+      .fui-TabList { flex-wrap: wrap !important; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

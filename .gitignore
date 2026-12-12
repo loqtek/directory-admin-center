@@ -1,0 +1,37 @@
+# Local configuration: holds your domain, passwords and keys
+.env
+*.env.local
+
+# Build output and dependencies
+node_modules/
+dist/
+frontend/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Console data (database, keys, certificates, backups) if you mount it locally
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Keys and certificates never belong in the repository
+*.key
+*.pem
+*.pfx
+*.p12
+*.crt
+*.csr
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,36 @@
+name: ad-admin-center
+
+services:
+  adac:
+    build: .
+    image: ad-admin-center:latest
+    container_name: ad-admin-center
+    restart: unless-stopped
+    ports:
+      - "${HTTPS_PORT:-8443}:8443"
+    environment:
+      # --- first domain controller(s); you can add/edit more in Settings > Domain controllers
+      AD_DOMAIN: ${AD_DOMAIN:-}
+      AD_DCS: ${AD_DCS:-}
+      AD_DC_TYPE: ${AD_DC_TYPE:-samba}
+      AD_LDAP_PORT: ${AD_LDAP_PORT:-636}
+      AD_USE_SSL: ${AD_USE_SSL:-true}
+      AD_START_TLS: ${AD_START_TLS:-false}
+      AD_VERIFY_TLS: ${AD_VERIFY_TLS:-false}
+      EXTRA_ADMIN_GROUPS: ${EXTRA_ADMIN_GROUPS:-}
+      # --- security
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-30}
+      SESSION_MAX_HOURS: ${SESSION_MAX_HOURS:-10}
+      # --- optional break-glass local admin (can manage app settings; manages AD only via the service account)
+      LOCAL_ADMIN_USER: ${LOCAL_ADMIN_USER:-}
+      LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:-}
+      # --- TLS certificate (self-signed, generated on first start into the data volume)
+      TLS_HOSTNAME: ${TLS_HOSTNAME:-adac.local}
+      TLS_EXTRA_SANS: ${TLS_EXTRA_SANS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - adac-data:/data
+
+volumes:
+  adac-data:

@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest something the console should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or problem, as you'd do it today (for example with RSAT, GPMC or samba-tool).
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like the console to do?
+    validations:
+      required: true
+  - type: dropdown
+    id: dc
+    attributes:
+      label: Which domain controllers does this concern?
+      options:
+        - Samba AD DC
+        - Windows Server
+        - Both
+    validations:
+      required: true

@@ -1,0 +1,252 @@
+import logging
+import threading
+import time
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel
+
+from .. import adutil, config, crypto, db, dcstore, permissions, sessions
+from ..ldapconn import AD, LdapError, connect
+from .oidc import public_info as oidc_public_info
+
+router = APIRouter(prefix="/api", tags=["auth"])
+log = logging.getLogger("auth")
+
+_fail_lock = threading.Lock()
+_failures = {}
+MIN_PASSWORD = 10
+
+
+def ensure_first_admin():
+    """First install (no DC and no local user yet): create Admin / admin. That password only allows setting
+    a new one; nothing else works until then."""
+    if dcstore.list_dcs() or db.query("SELECT 1 FROM local_users LIMIT 1"):
+        return
+    db.execute("INSERT INTO local_users(username, password_hash, role, display_name, disabled, created, must_change) "
+               "VALUES(?,?,?,?,0,?,1)", ("admin", crypto.hash_password("admin"), "admin", "Admin", time.time()))
+    db.audit("system", "system", "", "setup.first_admin", "admin", True)
+    log.warning("=" * 70)
+    log.warning("First install: sign in as Admin with the password admin and set a new password now.")
+    log.warning("=" * 70)
+
+
+def _check_rate(ip: str):
+    now = time.time()
+    with _fail_lock:
+        fails = [t for t in _failures.get(ip, []) if now - t < 300]
+        _failures[ip] = fails
+        if len(fails) >= 8:
+            raise HTTPException(429, "Too many failed sign-in attempts. Try again in a few minutes.")
+
+
+def _record_fail(ip: str):
+    with _fail_lock:
+        _failures.setdefault(ip, []).append(time.time())
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+    kind: str = "ad"
+    dc_id: int | None = None
+
+
+def _set_cookie(resp: Response, s: sessions.Session):
+    resp.set_cookie(sessions.COOKIE, s.id, httponly=True, secure=True, samesite="strict",
+                    max_age=config.SESSION_MAX_HOURS * 3600, path="/")
+
+
+def _me(s: sessions.Session):
+    dc = dcstore.get_dc(s.dc_id) if s.dc_id else None
+    return {
+        "username": s.username, "display_name": s.display_name, "kind": s.kind, "role": s.role,
+        "dn": s.dn, "upn": s.upn, "csrf": s.csrf, "dc": dcstore.public(dc) if dc else None,
+        "idle_minutes": config.SESSION_IDLE_MINUTES,
+        "service_account": bool(sessions.service_account()),
+        "role_name": permissions.role_name(s.role) if s.kind != "ad" else "Domain account",
+        "permissions": sorted(permissions.perms_for(s)),
+        "must_change_password": s.must_change,
+        "needs_setup": not dcstore.list_dcs(),
+    }
+
+
+def _allowed_admin_sids(ad: AD):
+    dsid = ad.info["domain_sid"]
+    allowed = {"S-1-5-32-544"}
+    if dsid:
+        allowed |= {dsid + "-512", dsid + "-519"}
+    # forest-root Enterprise Admins when signed in to a child domain
+    if ad.info.get("root_nc") and ad.info["root_nc"] != ad.base:
+        root = ad.get(ad.info["root_nc"], ["objectSid"])
+        rsid = adutil.first(root, "objectSid") if root else None
+        if rsid:
+            allowed.add(rsid + "-519")
+    extra = list(config.EXTRA_ADMIN_GROUPS) + list(db.get_setting("extra_admin_groups", []) or [])
+    for g in extra:
+        filt = (f"(distinguishedName={adutil.escape_filter(g)})" if "=" in g
+                else f"(&(objectClass=group)(|(cn={adutil.escape_filter(g)})(sAMAccountName={adutil.escape_filter(g)})))")
+        for e in ad.search(ad.base, filt, attrs=["objectSid"], limit=1):
+            sid = adutil.first(e, "objectSid")
+            if sid:
+                allowed.add(sid)
+    return allowed
+
+
+@router.post("/auth/login")
+def login(body: LoginIn, request: Request, response: Response):
+    ip = request.client.host if request.client else "?"
+    _check_rate(ip)
+    if body.kind == "local":
+        rows = db.query("SELECT * FROM local_users WHERE username=?", (body.username.strip().lower(),))
+        if not rows or rows[0]["disabled"] or not crypto.verify_password(body.password, rows[0]["password_hash"]):
+            _record_fail(ip)
+            db.audit(body.username, "local", "", "auth.login", body.username, False, {"ip": ip})
+            raise HTTPException(401, "Invalid username or password")
+        u = rows[0]
+        dc = dcstore.get_dc(body.dc_id) if body.dc_id else sessions.service_account_dc()
+        s = sessions.create(kind="local", username=u["username"], display_name=u["display_name"] or u["username"],
+                            role=u["role"], dc_id=dc["id"] if dc else 0, must_change=bool(u["must_change"]))
+        db.audit(s.actor, "local", dc["name"] if dc else "", "auth.login", s.username, True, {"ip": ip})
+        _set_cookie(response, s)
+        return _me(s)
+
+    # ---- Active Directory sign-in: bind as the user, then require admin group membership
+    chosen = None
+    if body.dc_id and db.get_setting("signin_picker", "options") != "hidden":
+        chosen = dcstore.get_dc(body.dc_id)
+        if chosen and not chosen.get("enabled", True):
+            chosen = None
+    routed = dcstore.dc_for_username(body.username) if db.get_setting("signin_route_by_upn", True) else None
+    if chosen and routed and chosen.get("domain", "").lower() != routed.get("domain", "").lower():
+        chosen = None  # an explicit user@domain / DOMAIN\user beats a (remembered) DC of another domain
+    primary = chosen or routed or dcstore.default_dc()
+    if not primary:
+        raise HTTPException(409, "No domain controllers are configured yet")
+    candidates = [primary] + [d for d in dcstore.list_dcs(False)
+                              if d["id"] != primary["id"] and d.get("domain", "").lower() == primary.get("domain", "").lower()]
+    conn, dc, last = None, None, None
+    for cand in candidates:
+        try:
+            conn = connect(cand, body.username, body.password)
+            dc = cand
+            break
+        except LdapError as e:
+            last = e
+            if e.status == 401:
+                break
+    if conn is None:
+        if last and last.status == 401:
+            _record_fail(ip)
+        db.audit(body.username, "ad", primary.get("name"), "auth.login", body.username, False,
+                 {"ip": ip, "error": last.message if last else ""})
+        raise HTTPException(last.status if last else 503, last.message if last else "Sign-in failed")
+
+    ad = AD(conn, dc)
+    try:
+        bind = conn.user
+        sam = bind.split("@")[0].split("\\")[-1]
+        filt = (f"(&(objectCategory=person)(objectClass=user)(|(userPrincipalName={adutil.escape_filter(bind)})"
+                f"(sAMAccountName={adutil.escape_filter(sam)})))")
+        users = ad.search(ad.base, filt, attrs=["distinguishedName", "displayName", "userPrincipalName",
+                                                  "sAMAccountName"], limit=2)
+        if not users:
+            raise HTTPException(403, "Signed in, but your user object could not be found in the directory")
+        user = users[0]
+        tg = ad.get(user["dn"], ["tokenGroups"]) or {"attributes": {}}
+        sids = set(tg["attributes"].get("tokenGroups", []))
+        allowed = _allowed_admin_sids(ad)
+        if not sids & allowed:
+            _record_fail(ip)
+            db.audit(bind, "ad", dc["name"], "auth.login", bind, False, {"ip": ip, "error": "not an admin"})
+            raise HTTPException(403, "Access denied: you must be a member of Domain Admins (or an allowed admin group)")
+        upn = adutil.first(user, "userPrincipalName") or f"{adutil.first(user, 'sAMAccountName')}@{ad.info['domain']}"
+        s = sessions.create(kind="ad", username=adutil.first(user, "sAMAccountName", sam),
+                            display_name=adutil.first(user, "displayName") or sam, role="admin",
+                            dc_id=dc["id"], sealed=crypto.seal(body.password), dn=user["dn"], upn=upn)
+    finally:
+        ad.close()
+    db.audit(s.actor, "ad", dc["name"], "auth.login", s.dn, True, {"ip": ip})
+    _set_cookie(response, s)
+    return _me(s)
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@router.post("/auth/password")
+def change_password(body: PasswordIn, request: Request):
+    """Change the signed-in local user's own password."""
+    s = sessions.get(request)
+    if s.kind != "local":
+        raise HTTPException(400, "Only local accounts have a password here")
+    ip = request.client.host if request.client else "?"
+    _check_rate(ip)
+    rows = db.query("SELECT * FROM local_users WHERE username=?", (s.username,))
+    if not rows or rows[0]["disabled"] or not crypto.verify_password(body.current, rows[0]["password_hash"]):
+        _record_fail(ip)
+        raise HTTPException(400, "The current password is wrong")
+    if len(body.new) < MIN_PASSWORD:
+        raise HTTPException(400, f"Use at least {MIN_PASSWORD} characters")
+    if body.new == body.current or s.username.lower() in body.new.lower():
+        raise HTTPException(400, "Choose a password that's different from the old one and doesn't contain the username")
+    db.execute("UPDATE local_users SET password_hash=?, must_change=0 WHERE username=?", (crypto.hash_password(body.new), s.username))
+    s.must_change = False
+    sessions.destroy_user(s.username, keep=s.id)
+    db.audit(s.actor, "local", "", "auth.password_change", s.username, True, {"ip": ip})
+    return _me(s)
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response):
+    sid = request.cookies.get(sessions.COOKIE)
+    if sid:
+        sessions.destroy(sid)
+    response.delete_cookie(sessions.COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.get("/auth/me")
+def me(request: Request):
+    return _me(sessions.get(request))
+
+
+class SwitchDC(BaseModel):
+    dc_id: int
+
+
+@router.post("/auth/dc")
+def switch_dc(body: SwitchDC, request: Request):
+    s = sessions.get(request)
+    dc = dcstore.get_dc(body.dc_id)
+    if not dc:
+        raise HTTPException(404, "Unknown DC")
+    old = s.dc_id
+    s.dc_id = dc["id"]
+    try:
+        ad = sessions.open_ad(s)
+        ad.close()
+    except LdapError as e:
+        s.dc_id = old
+        raise HTTPException(e.status, e.message)
+    return _me(s)
+
+
+# --------------------------------------------------------------- public info / setup
+@router.get("/public/info")
+def public_info():
+    picker = db.get_setting("signin_picker", "options")
+    default = dcstore.default_dc()
+    return {
+        "needs_setup": not dcstore.list_dcs(),
+        "first_login": not dcstore.list_dcs() and bool(db.query("SELECT 1 FROM local_users WHERE username='admin' AND must_change=1")),
+        "dcs": [] if picker == "hidden" else
+               [{"id": d["id"], "name": d["name"], "domain": d["domain"], "default": d.get("default")}
+                for d in dcstore.list_dcs(False)],
+        "default_dc": {"id": default["id"], "name": default["name"], "domain": default["domain"]} if default else None,
+        "picker": picker,
+        "route_by_upn": db.get_setting("signin_route_by_upn", True),
+        "oidc": oidc_public_info(),
+        "local_login": bool(db.query("SELECT 1 FROM local_users WHERE disabled=0 LIMIT 1")),
+    }

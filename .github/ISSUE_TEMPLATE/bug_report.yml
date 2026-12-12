@@ -1,0 +1,53 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. **Security problems go through the Security tab instead** (see SECURITY.md).
+        Please remove domain names, user names and IP addresses you don't want to make public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: dropdown
+    id: dc
+    attributes:
+      label: Domain controllers
+      options:
+        - Samba AD DC
+        - Windows Server
+        - Both
+        - Not related to DCs
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Console version or commit
+      placeholder: e.g. v1.0.0 or a commit hash
+  - type: input
+    id: samba
+    attributes:
+      label: Samba version / Windows Server version
+      placeholder: e.g. Samba 4.19.5 on Debian 12
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of `docker logs ad-admin-center` around the time it happened, and any error shown in the console.
+      render: text

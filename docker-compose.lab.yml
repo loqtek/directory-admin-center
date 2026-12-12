@@ -1,0 +1,75 @@
+# LAB ONLY - adds a throwaway Samba AD DC (with SSH) and points the web UI at it.
+#   docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d --build
+# Sign in as:  Administrator  /  the LAB_ADMIN_PASSWORD below
+services:
+  adac:
+    depends_on: [dc1]
+    environment:
+      AD_DOMAIN: lab.test
+      AD_DCS: dc1.lab.test
+      AD_DC_TYPE: samba
+
+  dc1:
+    build: ./lab/samba-dc
+    image: adac-lab-samba-dc:latest
+    hostname: dc1
+    domainname: lab.test
+    privileged: true          # Samba needs security.* xattrs for SYSVOL ACLs
+    environment:
+      REALM: LAB.TEST
+      DOMAIN: LAB
+      ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-Passw0rd!Lab2026}
+      SSH_ROOT_PASSWORD: ${LAB_SSH_PASSWORD:-SshLab!2026}
+    networks:
+      default:
+        aliases: [dc1.lab.test]
+    volumes:
+      - lab-samba:/var/lib/samba
+      - lab-samba-etc:/etc/samba
+
+  # second DC joined to the same domain, for replication testing
+  dc2:
+    image: adac-lab-samba-dc:latest
+    depends_on: [dc1]
+    hostname: dc2
+    domainname: lab.test
+    privileged: true
+    environment:
+      ROLE: join
+      JOIN_SERVER: dc1.lab.test
+      REALM: LAB.TEST
+      DOMAIN: LAB
+      ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-Passw0rd!Lab2026}
+      SSH_ROOT_PASSWORD: ${LAB_SSH_PASSWORD:-SshLab!2026}
+    networks:
+      default:
+        aliases: [dc2.lab.test]
+    volumes:
+      - lab-samba2:/var/lib/samba
+      - lab-samba2-etc:/etc/samba
+
+  # a blank server (Samba installed, no domain) for testing Replication > Add a domain controller
+  dc3:
+    image: adac-lab-samba-dc:latest
+    depends_on: [dc1]
+    init: true                # reaps Samba's processes after the console stops it (no init system here)
+    hostname: dc3
+    domainname: lab.test
+    privileged: true
+    environment:
+      ROLE: bare
+      SSH_ROOT_PASSWORD: ${LAB_SSH_PASSWORD:-SshLab!2026}
+    networks:
+      default:
+        aliases: [dc3.lab.test]
+    volumes:
+      - lab-samba3:/var/lib/samba
+      - lab-samba3-etc:/etc/samba
+
+volumes:
+  lab-samba3:
+  lab-samba3-etc:
+  lab-samba:
+  lab-samba-etc:
+  lab-samba2:
+  lab-samba2-etc:
