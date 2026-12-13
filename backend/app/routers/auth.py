@@ -159,6 +159,11 @@ def login(body: LoginIn, request: Request, response: Response):
             _record_fail(ip)
             db.audit(bind, "ad", dc["name"], "auth.login", bind, False, {"ip": ip, "error": "not an admin"})
             raise HTTPException(403, "Access denied: you must be a member of Domain Admins (or an allowed admin group)")
+        try:  # keep the domain's extra sign-in suffixes current, for routing user@suffix at the next sign-in
+            from .domain import upn_suffixes
+            upn_suffixes(ad)
+        except Exception:  # noqa: BLE001 - never block a sign-in on this
+            pass
         upn = adutil.first(user, "userPrincipalName") or f"{adutil.first(user, 'sAMAccountName')}@{ad.info['domain']}"
         s = sessions.create(kind="ad", username=adutil.first(user, "sAMAccountName", sam),
                             display_name=adutil.first(user, "displayName") or sam, role="admin",

@@ -76,6 +76,35 @@ interface SigninLine extends LogLine {
   ev: { time?: string; account?: string; ok: boolean; why: string; workstation?: string; from?: string; service: string };
 }
 
+/** /api/live/hits: one sign-in or service use on a DC. */
+interface Hit {
+  n: string;
+  time?: string;
+  kind: 'sign-in' | 'access';
+  ok: boolean;
+  why: string;
+  user: string;
+  account: string;
+  realm: string;
+  netbios: string;
+  workstation: string;
+  ip: string;
+  protocol: string;
+  method: string;
+  activity: string;
+  computer: boolean;
+  dc: string;
+  dc_id: number;
+}
+
+interface HitsDc {
+  id: number;
+  name: string;
+  recording: boolean | null;
+  full: boolean;
+  error?: string | null;
+}
+
 interface AuditRow {
   id: number;
   ts: number;
@@ -297,19 +326,20 @@ function SigninLog({ dcs, paused, me, confirm, notify }: {
   const able = dcs.filter((d) => d.ssh && d.type !== 'windows');
   const [dcId, setDcId] = useState<number | undefined>(able[0]?.id);
   const [on, setOn] = useState<boolean | null>(null);
+  const [full, setFull] = useState(true);
   const [own, setOwn] = useState(false);
   const [failedOnly, setFailedOnly] = useState(false);
   useEffect(() => {
     setOn(null);
-    if (dcId) api.get<{ on: boolean }>('/api/live/signin-log', { dc_id: dcId }).then((r) => setOn(r.on)).catch(() => setOn(false));
+    if (dcId) api.get<{ on: boolean; full: boolean }>('/api/live/signin-log', { dc_id: dcId }).then((r) => { setOn(r.on); setFull(r.full); }).catch(() => setOn(false));
   }, [dcId]);
   const log = useLog<SigninLine>(on ? dcId : null, 'signins', paused);
   const dc = able.find((d) => d.id === dcId);
-  const turn = async (v: boolean) => {
+  const turn = async (v: boolean, update = false) => {
     if (!dc) return;
-    if (!(await confirm({ title: v ? `Record sign-ins on ${dc.name}` : `Stop recording sign-ins on ${dc.name}`, confirmLabel: v ? 'Turn on' : 'Turn off',
-      message: `${v ? `Adds one setting to ${dc.name}'s smb.conf, after checking and backing it up. Samba then writes every sign-in attempt, successful or not, to a log on that DC.` : 'Removes the setting again. The log that was already written stays on the DC.'}\n\nSamba on ${dc.name} restarts for this, so sign-ins through it pause for a few seconds.` }))) return;
-    try { const r = await api.post<{ restarted?: boolean }>('/api/live/signin-log', { dc_id: dcId, on: v }); setOn(v); notify.success(v ? 'Recording sign-ins' : 'Stopped', r.restarted ? undefined : 'Restart Samba on this DC yourself to apply it'); } catch (e) { notify.error(e); }
+    if (!(await confirm({ title: update ? `Also record service use on ${dc.name}` : v ? `Record sign-ins on ${dc.name}` : `Stop recording sign-ins on ${dc.name}`, confirmLabel: update ? 'Update' : v ? 'Turn on' : 'Turn off',
+      message: `${update ? `Changes the setting in ${dc.name}'s smb.conf, after checking and backing it up, so the log also shows each use of LDAP, file shares and RPC (Live hits).` : v ? `Adds one setting to ${dc.name}'s smb.conf, after checking and backing it up. Samba then writes every sign-in attempt, successful or not, and each use of LDAP, file shares and RPC, to a log on that DC.` : 'Removes the setting again. The log that was already written stays on the DC.'}\n\nSamba on ${dc.name} restarts for this, so sign-ins through it pause for a few seconds.` }))) return;
+    try { const r = await api.post<{ restarted?: boolean }>('/api/live/signin-log', { dc_id: dcId, on: v }); setOn(v); setFull(true); notify.success(v ? 'Recording sign-ins' : 'Stopped', r.restarted ? undefined : 'Restart Samba on this DC yourself to apply it'); } catch (e) { notify.error(e); }
   };
   if (!able.length) return <Info>To see every sign-in attempt with where it came from, set up SSH for a Samba DC (Settings &gt; Domain controllers).</Info>;
   const mine = (e: SigninLine['ev']) => /LDAP/i.test(e.service) && (e.account || '').toLowerCase().split('@')[0] === (me || '').toLowerCase();
@@ -320,6 +350,7 @@ function SigninLog({ dcs, paused, me, confirm, notify }: {
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <div style={{ minWidth: 200 }}><SelectField label="Domain controller" value={String(dcId)} onChange={(x) => setDcId(Number(x))} options={able.map((d) => ({ value: String(d.id), label: d.name }))} /></div>
         {on !== null && <Switch checked={on} onChange={(_, d) => turn(!!d.checked)} label="Record sign-ins on this DC" />}
+        {on && !full && <Button size="small" onClick={() => turn(true, true)}>Update</Button>}
         {on && <Checkbox label="Only failures" checked={failedOnly} onChange={(_, d) => setFailedOnly(!!d.checked)} />}
         {on && <Checkbox label="Include this console's own" checked={own} onChange={(_, d) => setOwn(!!d.checked)} />}
       </div>
@@ -336,6 +367,85 @@ function SigninLog({ dcs, paused, me, confirm, notify }: {
             { key: 'service', label: 'How', render: (r) => r.ev.service },
           ]} />
       )}
+    </Card>
+  );
+}
+
+// ------------------------------------------------------------------ live hits on every DC
+const hitTime = (h: Hit) => (h.time ? new Date(h.time.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).getTime() : 0);
+
+/** A computer that used both LDAP and SYSVOL (SMB) within a minute was most likely refreshing Group Policy. */
+function withGpoGuess(rows: Hit[]): Hit[] {
+  const seen = new Map<string, { ldap: number[]; smb: number[] }>();
+  rows.forEach((h) => {
+    if (!h.computer || h.kind !== 'access') return;
+    const k = `${h.user}|${h.ip}`;
+    const s = seen.get(k) || { ldap: [], smb: [] };
+    if (h.protocol === 'LDAP') s.ldap.push(hitTime(h)); else if (/^SMB/.test(h.protocol)) s.smb.push(hitTime(h));
+    seen.set(k, s);
+  });
+  return rows.map((h) => {
+    const s = h.computer && h.kind === 'access' ? seen.get(`${h.user}|${h.ip}`) : undefined;
+    if (!s) return h;
+    const t = hitTime(h);
+    const other = h.protocol === 'LDAP' ? s.smb : /^SMB/.test(h.protocol) ? s.ldap : [];
+    return other.some((x) => Math.abs(x - t) < 60000) ? { ...h, activity: 'Group Policy refresh (likely)' } : h;
+  });
+}
+
+function LiveHits({ paused }: { paused: boolean }) {
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [dcs, setDcs] = useState<HitsDc[] | null>(null);
+  const [me, setMe] = useState('');
+  const [error, setError] = useState<unknown>(null);
+  const [dc, setDc] = useState('');
+  const [filter, setFilter] = useState('');
+  const [failedOnly, setFailedOnly] = useState(false);
+  const [own, setOwn] = useState(false);
+  const [dcTraffic, setDcTraffic] = useState(false);
+  const cursor = useRef('');
+  usePoll(async () => {
+    try {
+      const r = await poll<{ hits: Hit[]; cursor: string; dcs: HitsDc[]; me: string }>('/api/live/hits', { cursor: cursor.current });
+      cursor.current = r.cursor; setDcs(r.dcs); setMe(r.me); setError(null);
+      if (r.hits.length) setHits((old) => [...r.hits.slice().reverse(), ...old].slice(0, 1500));
+    } catch (e) { setError(e); }
+  }, 3000, paused, []);
+  const f = filter.toLowerCase();
+  const mine = (h: Hit) => h.protocol === 'LDAP' && h.account.toLowerCase() === me.toLowerCase();
+  const shown = withGpoGuess(hits).filter((h) => (!dc || String(h.dc_id) === dc) && (!failedOnly || !h.ok) && (own || !mine(h))
+    && (dcTraffic || !/^DC-to-DC/.test(h.activity))
+    && (!f || [h.user, h.ip, h.workstation, h.realm, h.netbios, h.activity, h.protocol].some((x) => (x || '').toLowerCase().includes(f))));
+  const off = (dcs || []).filter((d) => d.recording === false);
+  const partial = (dcs || []).filter((d) => d.recording && !d.full);
+  const broken = (dcs || []).filter((d) => d.error);
+  if (dcs && !dcs.length) return <Info>Live hits are read from each Samba DC's sign-in log over SSH. Set up SSH for a Samba DC in Settings &gt; Domain controllers.</Info>;
+  return (
+    <Card>
+      <CardHeader header={<Text weight="semibold">Live hits on each domain controller</Text>}
+        description="Every sign-in and every use of LDAP, file shares and RPC, from each DC's own sign-in log. The DC can't see which program on the computer asked, so the activity is a best guess." />
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 180 }}><SelectField label="Domain controller" value={dc} onChange={setDc} options={[{ value: '', label: 'All' }, ...(dcs || []).map((d) => ({ value: String(d.id), label: d.name }))]} /></div>
+        <Input placeholder="Filter by user, IP, computer, realm…" value={filter} onChange={(_, d) => setFilter(d.value)} style={{ minWidth: 260 }} />
+        <Checkbox label="Only failures" checked={failedOnly} onChange={(_, d) => setFailedOnly(!!d.checked)} />
+        <Checkbox label="Include this console's own" checked={own} onChange={(_, d) => setOwn(!!d.checked)} />
+        <Checkbox label="Include DC-to-DC traffic" checked={dcTraffic} onChange={(_, d) => setDcTraffic(!!d.checked)} />
+      </div>
+      <ErrorBar error={error} />
+      {!!off.length && <Info>Not recorded on {off.map((d) => d.name).join(', ')}. Turn on "Record sign-ins" for {off.length === 1 ? 'it' : 'them'} on the Sign-ins tab.</Info>}
+      {!!partial.length && <Info intent="warning">{partial.map((d) => d.name).join(', ')} only {partial.length === 1 ? 'records' : 'record'} sign-ins, not service use (Group Policy, file shares, lookups). Choose "Update" on the Sign-ins tab to include it.</Info>}
+      {broken.map((d) => <Info key={d.id} intent="warning" title={d.name}>{d.error}</Info>)}
+      <DataTable compact rows={shown} getKey={(r) => r.n} pageSize={100} empty={dcs ? 'Nothing yet. New hits appear here as they happen.' : 'Connecting…'}
+        columns={[
+          { key: 'time', label: 'When', sort: (r) => hitTime(r), render: (r) => (r.time ? new Date(hitTime(r)).toLocaleTimeString() : '') },
+          { key: 'user', label: 'Who', render: (r) => r.user || '(anonymous)' },
+          { key: 'activity', label: 'Activity' },
+          { key: 'from', label: 'From', render: (r) => [r.workstation, r.ip].filter(Boolean).join(' · ') },
+          { key: 'protocol', label: 'How', render: (r) => [r.protocol, r.method].filter(Boolean).join(' · ') },
+          { key: 'realm', label: 'Realm' },
+          { key: 'dc', label: 'DC' },
+          { key: 'ok', label: 'Result', render: (r) => <Badge appearance="tint" color={r.ok ? 'success' : 'danger'}>{r.why}</Badge> },
+        ]} />
     </Card>
   );
 }
@@ -436,6 +546,7 @@ export default function Live() {
         <Tab value="signins">Sign-ins</Tab>
         <Tab value="changes">Directory changes</Tab>
         <Tab value="console">Console</Tab>
+        {canLogs && <Tab value="hits">Live hits</Tab>}
         {canLogs && <Tab value="logs">DC logs</Tab>}
       </TabList>
       <ErrorBar error={error} title="Couldn't update" />
@@ -443,6 +554,7 @@ export default function Live() {
       {tab === 'signins' && <Signins sum={sum} reload={load} paused={paused} dcs={sum?.dcs || []} />}
       {tab === 'changes' && <Changes paused={paused} />}
       {tab === 'console' && <ConsoleFeed paused={paused} />}
+      {tab === 'hits' && <LiveHits paused={paused} />}
       {tab === 'logs' && sum && <DcLogs dcs={sum.dcs} paused={paused} />}
     </Page>
   );

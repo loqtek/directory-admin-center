@@ -268,7 +268,7 @@ ROOT_ONLY_WARNING = ("Created as the built-in Administrator without SSH: other a
 def _sysvolreset(ad: AD):
     try:
         with Remote(ad.dc) as r:
-            r.check("samba-tool ntacl sysvolreset", timeout=900)
+            r.root_check("sysvolreset", timeout=900)
         return None
     except RemoteError as e:
         return f"Created, but 'samba-tool ntacl sysvolreset' failed over SSH: {e.message}"

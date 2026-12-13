@@ -315,14 +315,14 @@ def changes(usn: int = 0, host: str = "", ad: AD = Depends(ad_dep)):
 
 # ------------------------------------------------------------------ logs of a DC, followed over SSH
 SIGNIN_LOG = "/var/log/samba/adac-signins.log"
+# What each log is; the commands that follow them are the helper's "tail" action (privhelper.py).
 SOURCES = {
-    "signins": {"label": "Sign-ins", "cmd": f"tail -n 300 -F {SIGNIN_LOG} 2>/dev/null"},
-    "samba": {"label": "Samba", "cmd": "f=$(ls /var/log/samba/log.samba /var/log/samba/log.smbd 2>/dev/null); "
-                                       "if [ -n \"$f\" ]; then exec tail -n 150 -F $f 2>/dev/null; else exec journalctl -u samba-ad-dc -n 200 -f --no-pager -o short-iso; fi"},
-    "service": {"label": "Samba service (systemd)", "cmd": "exec journalctl -u samba-ad-dc -u samba -n 200 -f --no-pager -o short-iso"},
-    "system": {"label": "System warnings and errors", "cmd": "exec journalctl -p warning -n 200 -f --no-pager -o short-iso"},
-    "sysvol": {"label": "SYSVOL replication", "cmd": "exec tail -n 100 -F /var/lib/samba/adac-sysvol/last.log 2>/dev/null"},
-    "ssh": {"label": "SSH sign-ins", "cmd": "exec journalctl -t sshd -n 100 -f --no-pager -o short-iso"},
+    "signins": {"label": "Sign-ins"},
+    "samba": {"label": "Samba"},
+    "service": {"label": "Samba service (systemd)"},
+    "system": {"label": "System warnings and errors"},
+    "sysvol": {"label": "SYSVOL replication"},
+    "ssh": {"label": "SSH sign-ins"},
 }
 IDLE = 40          # stop following this long after the last poll
 MAX_TAILS = 16
@@ -349,11 +349,8 @@ class Tail:
         try:
             with Remote(self.dc) as r:
                 chan = r.client.get_transport().open_session(timeout=10)
+                cmd = r.tail_command(self.source)  # also checks the limited helper, before the pty session starts
                 chan.get_pty(width=4000, height=50)  # a terminal, so the command ends when we hang up
-                cmd = SOURCES[self.source]["cmd"]
-                if r.ssh_cfg.get("sudo"):
-                    import shlex
-                    cmd = "sudo -n sh -c " + shlex.quote(cmd)
                 chan.exec_command(cmd)
                 chan.settimeout(1.0)
                 buf = b""
@@ -468,6 +465,139 @@ def logs(request: Request, dc_id: int, source: str, after: int = 0):
     return {"lines": rows, "last": seq, "reset": reset, "alive": t.alive, "error": t.error}
 
 
+# ------------------------------------------------------------------ live hits: every DC's sign-in log, merged
+# Level 3 records sign-ins (Kerberos, NTLM, LDAP binds); level 4 also records each use of a service with a ticket
+# (LDAP, SMB2, RPC), which is what Group Policy refreshes, file share access and directory lookups look like.
+AUDIT_LEVEL = 4
+
+
+def _realm_user(account: str, domain: str) -> str:
+    """john / LAB\\john / john@LAB.TEST -> john@lab.test (keeps an extra suffix like john@ad.example.org as typed)."""
+    a = (account or "").split("\\")[-1]
+    if "@" in a:
+        name, _, sfx = a.rpartition("@")
+        return f"{name}@{sfx.lower()}"
+    return f"{a}@{domain.lower()}" if a else ""
+
+
+def _activity(kind: str, protocol: str, method: str, account: str, ok: bool, dc_names: set) -> str:
+    """A plain-language guess at what the client was doing. The DC never sees which program asked."""
+    computer = account.endswith("$")
+    p = (protocol or "").lower()
+    if computer and account[:-1].lower() in dc_names:
+        return "DC-to-DC traffic (replication)"
+    if kind == "sign-in":
+        if not ok:
+            return "Failed sign-in"
+        if "kerberos" in p:
+            return "Computer sign-in (Kerberos)" if computer else "Sign-in (Kerberos)"
+        if p == "ldap":
+            return "Directory sign-in (LDAP bind)" if "simple" in (method or "").lower() else "Directory sign-in (LDAP)"
+        if p in ("smb", "smb2"):
+            return "File share sign-in"
+        if "netlogon" in p or "samlogon" in p:
+            return "Sign-in through a workstation (NTLM)"
+        return "Sign-in"
+    if p == "ldap":
+        return "Group Policy or directory lookup (likely)" if computer else "Directory lookup"
+    if p in ("smb", "smb2"):
+        return "Group Policy files / SYSVOL (likely)" if computer else "File share or logon script"
+    if "rpc" in p:
+        return "Computer talking to the DC (RPC)" if computer else "Remote management (RPC)"
+    return "Service access"
+
+
+def _hit(line: str, dc: dict, dc_names: set):
+    """One auth_json_audit record as a live hit; None if the line isn't one."""
+    i = line.find("{")
+    if i < 0:
+        return None
+    try:
+        j = json.loads(line[i:])
+    except ValueError:
+        return None
+    t = j.get("type")
+    if t == "Authentication":
+        a = j.get("Authentication") or {}
+        status = a.get("status") or ""
+        raw = a.get("clientAccount") or a.get("mappedAccount") or ""
+        hit = {"kind": "sign-in", "ok": status == "NT_STATUS_OK", "why": STATUS_TEXT.get(status, status),
+               "protocol": a.get("serviceDescription") or "", "method": a.get("authDescription") or a.get("passwordType") or "",
+               "netbios": a.get("becameDomain") or a.get("mappedDomain") or a.get("clientDomain") or "",
+               "workstation": a.get("workstation") or "", "ip": _addr(a.get("remoteAddress"))}
+    elif t == "Authorization":
+        z = j.get("Authorization") or {}
+        raw = z.get("account") or ""
+        hit = {"kind": "access", "ok": True, "why": "Allowed", "protocol": z.get("serviceDescription") or "",
+               "method": z.get("authType") or "", "netbios": z.get("domain") or "", "workstation": "", "ip": _addr(z.get("remoteAddress"))}
+    else:
+        return None
+    account = raw.split("\\")[-1].split("@")[0]
+    hit.update({"time": j.get("timestamp"), "account": account, "user": _realm_user(raw, dc.get("domain") or "") if raw else "",
+                "realm": (dc.get("domain") or "").upper(), "dc": dc["name"], "dc_id": dc["id"], "computer": account.endswith("$")})
+    hit["activity"] = _activity(hit["kind"], hit["protocol"], hit["method"], account, hit["ok"], dc_names)
+    return hit
+
+
+def _recording(dc) -> dict:
+    """Whether a DC writes its sign-in log, and at the level that includes service access. Cached for a minute."""
+    def read():
+        try:
+            with Remote(dc) as r:
+                m, _ = _global_log_level(r.read_file(dc["ssh"].get("smb_conf_path") or "/etc/samba/smb.conf").decode("utf-8", "replace"))
+            on = bool(m and SIGNIN_LOG in m.group(2))
+            lvl = re.search(r"auth_json_audit:(\d+)", m.group(2)) if m else None
+            return {"on": on, "full": on and bool(lvl) and int(lvl.group(1)) >= AUDIT_LEVEL, "error": None}
+        except (RemoteError, OSError) as e:
+            return {"on": None, "full": False, "error": getattr(e, "message", str(e))}
+    return _cached(("recording", dc["id"]), 60, read)
+
+
+def _parse_cursor(s: str) -> dict:
+    out = {}
+    for part in (s or "").split(","):
+        k, _, v = part.partition(":")
+        if k.isdigit() and v.isdigit():
+            out[int(k)] = int(v)
+    return out
+
+
+@router.get("/hits")
+def hits(request: Request, cursor: str = ""):
+    """New sign-ins and service use on every Samba DC that records them, merged and oldest first."""
+    s = get_session(request)
+    permissions.require(s, "dcs.manage")
+    after = _parse_cursor(cursor)
+    dcs = [d for d in dcstore.list_dcs(False) if d.get("type") != "windows" and d["ssh"].get("enabled")]
+    dc_names = {d["name"].split(" ")[0].lower() for d in dcstore.list_dcs()} | {d["host"].split(".")[0].lower() for d in dcstore.list_dcs()}
+    with ThreadPoolExecutor(max_workers=min(8, len(dcs) or 1)) as ex:
+        states = dict(zip([d["id"] for d in dcs], ex.map(_recording, dcs)))
+    out, status, nxt = [], [], {}
+    for dc in dcs:
+        st = states[dc["id"]]
+        row = {"id": dc["id"], "name": dc["name"], "recording": st["on"], "full": st["full"], "error": st["error"]}
+        if st["on"]:
+            try:
+                t = _tail(dc, "signins")
+            except HTTPException as e:
+                row["error"] = e.detail
+                status.append(row)
+                continue
+            t.polled = time.time()
+            with t.lock:
+                last = after.get(dc["id"], 0)
+                reset = last > t.seq
+                lines = [ln for ln in t.lines if reset or ln["n"] > last]
+                nxt[dc["id"]] = t.seq
+            for ln in lines:
+                if (h := _hit(ln["x"], dc, dc_names)):
+                    out.append({**h, "n": f"{dc['id']}-{ln['n']}"})
+            row["error"] = row["error"] or t.error
+        status.append(row)
+    out.sort(key=lambda h: h.get("time") or "")
+    return {"hits": out[-1000:], "cursor": ",".join(f"{k}:{v}" for k, v in nxt.items()), "dcs": status, "me": s.username}
+
+
 # ------------------------------------------------------------------ Samba's sign-in log
 def _global_log_level(conf: str):
     """(match of the [global] 'log level' line, end offset of the '[global]' line) in an smb.conf."""
@@ -484,22 +614,11 @@ def signin_conf(conf: str, on: bool) -> str:
     m, g_end = _global_log_level(conf)
     if g_end is None:
         raise HTTPException(409, "This DC's smb.conf has no [global] section")
-    flag = f"auth_json_audit:3@{SIGNIN_LOG}"
+    flag = f"auth_json_audit:{AUDIT_LEVEL}@{SIGNIN_LOG}"
     if m:
         level = re.sub(r"\s*\bauth_json_audit:\S+", "", m.group(2)).strip() or "1"
         return conf[:m.start()] + m.group(1) + (f"{level} {flag}" if on else level) + conf[m.end():]
     return conf[:g_end] + f"\n\tlog level = 1 {flag}" + conf[g_end:] if on else conf
-
-
-ROTATE = f"""{SIGNIN_LOG} {{
-    size 20M
-    rotate 5
-    missingok
-    notifempty
-    compress
-    copytruncate
-}}
-"""
 
 
 @router.get("/signin-log")
@@ -509,7 +628,9 @@ def signin_log_state(request: Request, dc_id: int):
     path = dc["ssh"].get("smb_conf_path") or "/etc/samba/smb.conf"
     with Remote(dc) as r:
         m, _ = _global_log_level(r.read_file(path).decode("utf-8", "replace"))
-    return {"on": bool(m and SIGNIN_LOG in m.group(2))}
+    on = bool(m and SIGNIN_LOG in m.group(2))
+    lvl = re.search(r"auth_json_audit:(\d+)", m.group(2)) if m else None
+    return {"on": on, "full": on and bool(lvl) and int(lvl.group(1)) >= AUDIT_LEVEL}
 
 
 class SigninLogIn(BaseModel):
@@ -534,20 +655,20 @@ def set_signin_log(b: SigninLogIn, request: Request):
                 v = _testparm(r, new)
                 if not v["ok"]:
                     raise HTTPException(400, "testparm rejected the change:\n" + v["output"][-1500:])
-                r.write_file(path, new.encode(), backup=True)
                 if b.on:
-                    r.check(f"mkdir -p /var/log/samba && touch {SIGNIN_LOG} && chmod 640 {SIGNIN_LOG}")
-                    r.run("[ -d /etc/logrotate.d ] && cat > /etc/logrotate.d/adac-signins", ROTATE.encode())
-                if r.run("[ -d /run/systemd/system ] && systemctl cat samba-ad-dc >/dev/null 2>&1")["code"] == 0:
-                    up = "systemctl restart samba-ad-dc && sleep 3 && systemctl is-active --quiet samba-ad-dc"
-                    if r.run(up, timeout=180)["code"] != 0:
-                        r.write_file(path, old.encode(), backup=False)
-                        r.run(up, timeout=180)
-                        raise RemoteError("Samba didn't start with the new setting, so the old configuration was put back", 502)
-                else:
-                    restarted = False
+                    r.root_check("signin-log")
+                r.write_config(path, new.encode())
+                up = r.root("restart-samba", timeout=180)
+                if up["code"] == 3:
+                    restarted = False  # Samba isn't run by systemd here: the user restarts it
+                elif up["code"] != 0:
+                    r.write_config(path, old.encode())
+                    r.root("restart-samba", timeout=180)
+                    raise RemoteError("Samba didn't start with the new setting, so the old configuration was put back", 502)
     except RemoteError as e:
         audit(s, "live.signin_log", dc["name"], False, {"on": b.on, "error": e.message})
         raise HTTPException(e.status, e.message)
+    with _cache_lock:
+        _cache.pop(("recording", dc["id"]), None)
     audit(s, "live.signin_log", dc["name"], True, {"on": b.on, "restarted": restarted})
     return {"ok": True, "on": b.on, "restarted": restarted}

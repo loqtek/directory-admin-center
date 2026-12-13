@@ -11,7 +11,7 @@ import {
 } from '@fluentui/react-icons';
 import { api } from '../api.ts';
 import {
-  DataTable, ErrText, ErrorBar, Info, KeyValues, Loading, ObjectPicker, OuPicker, Page, SelectField, Section, TextField, useAsync, useUi,
+  DataTable, ErrText, ErrorBar, Info, KeyValues, Loading, ObjectPicker, OuPicker, Page, SelectField, Section, TextField, useAsync, useUi, useUpnSuffixes,
 } from '../components/common.tsx';
 import { PasswordReveal } from '../components/dialogs.tsx';
 import { DriveMaps, GroupBulk, LocalAdmins, SoftwareDeploy, StaleAccounts } from './MacroTools.tsx';
@@ -45,6 +45,10 @@ interface OnboardConfig {
   enabled: boolean;
   password_never_expires: boolean;
   copy_groups_from: string;
+  /** Sign-in name suffix for {upn_suffix}; empty = the domain. */
+  upn_suffix?: string;
+  /** Let the operator pick the suffix when onboarding. */
+  prompt_upn_suffix?: boolean;
   fields: OnboardField[];
 }
 
@@ -124,6 +128,7 @@ const COMMON_ATTRS: [string, string][] = [
 function OnboardForm({ macro }: { macro: OnboardMacro }) {
   const cfg = macro.onboard;
   const prompted = cfg.fields.filter((f) => f.prompt);
+  const suffixes = useUpnSuffixes();
   const [values, setValues] = useState<FormValues>({});
   const [result, setResult] = useState<OnboardResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -156,7 +161,7 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
   const csvTemplate = () => {
-    const cols = [...prompted.map((f) => f.attr), ...(cfg.prompt_ou ? ['__ou'] : []), ...(cfg.password_mode === 'prompt' ? ['__password'] : [])];
+    const cols = [...prompted.map((f) => f.attr), ...(cfg.prompt_ou ? ['__ou'] : []), ...(cfg.prompt_upn_suffix ? ['__upn_suffix'] : []), ...(cfg.password_mode === 'prompt' ? ['__password'] : [])];
     download(`${macro.name}-template.csv`, cols.join(',') + '\n');
   };
 
@@ -184,6 +189,10 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
         )))}
       </div>
       {cfg.prompt_ou && <OuPicker value={str('__ou') || cfg.parent} onChange={(v) => set('__ou', v)} restrictTo={cfg.ou_choices?.length ? cfg.ou_choices : undefined} required />}
+      {cfg.prompt_upn_suffix && !!suffixes?.suffixes.length && (
+        <SelectField label="Sign-in suffix" value={str('__upn_suffix') || cfg.upn_suffix || suffixes.domain} onChange={(v) => set('__upn_suffix', v)}
+          options={suffixes.all.map((s) => ({ value: s, label: `@${s}` }))} />
+      )}
       {cfg.prompt_groups && <ObjectPicker label="Additional groups" types="group" multiple value={(values.__groups as string[] | undefined) || []} onChange={(v) => set('__groups', v)} />}
       {cfg.password_mode === 'prompt' && <TextField label="Password" type="password" required value={str('__password')} onChange={(v) => set('__password', v)} />}
       <ErrorBar error={error} />
@@ -206,7 +215,7 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
         <Button appearance="primary" icon={<PlayRegular />} disabled={busy} onClick={() => run(false)}>{busy ? 'Working…' : 'Create user'}</Button>
       </div>
       <Section title="Bulk onboarding from CSV" actions={<Button size="small" icon={<ArrowDownloadRegular />} onClick={csvTemplate}>Download CSV template</Button>}>
-        <Text size={200}>Columns are the prompted attribute names{cfg.prompt_ou ? ', plus __ou (OU distinguished name)' : ''}{cfg.password_mode === 'prompt' ? ', plus __password' : ''}.</Text>
+        <Text size={200}>Columns are the prompted attribute names{cfg.prompt_ou ? ', plus __ou (OU distinguished name)' : ''}{cfg.prompt_upn_suffix ? ', plus __upn_suffix (sign-in suffix)' : ''}{cfg.password_mode === 'prompt' ? ', plus __password' : ''}.</Text>
         <div><input type="file" accept=".csv,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) onCsv(f); }} /></div>
         {bulk && (
           <>
@@ -356,7 +365,7 @@ const NEW_ONBOARD: OnboardMacro = {
       { attr: 'sn', label: 'Last name', prompt: true, required: true, default: '' },
       { attr: 'displayName', label: 'Display name', prompt: false, default: '{givenName} {sn}' },
       { attr: 'sAMAccountName', label: 'Username', prompt: false, default: '{givenName|first:1|lower|ascii}{sn|lower|ascii|first:19}' },
-      { attr: 'userPrincipalName', label: 'UPN', prompt: false, default: '{sAMAccountName}@{domain}' },
+      { attr: 'userPrincipalName', label: 'UPN', prompt: false, default: '{sAMAccountName}@{upn_suffix}' },
     ],
   },
 };
@@ -375,10 +384,14 @@ function OnboardEditor({ m, setM }: { m: OnboardMacro; setM: (m: Macro) => void 
   const setField = <K extends keyof OnboardField>(i: number, k: K, v: OnboardField[K]) => setO('fields', o.fields.map((f, j) => (j === i ? { ...f, [k]: v } : f)));
   const moveField = (i: number, d: number) => { const f = [...o.fields]; const [x] = f.splice(i, 1); f.splice(i + d, 0, x); setO('fields', f); };
   const [newAttr, setNewAttr] = useState('');
+  const suffixes = useUpnSuffixes();
+  // Choosing a suffix also points a UPN template that ends in @{domain} at {upn_suffix}, so the choice takes effect.
+  const applySuffix = (patch: Partial<OnboardConfig>) => setM({ ...m, onboard: { ...o, ...patch,
+    fields: o.fields.map((f) => (f.attr === 'userPrincipalName' && !f.prompt && /@\{domain\}$/.test(f.default || '') ? { ...f, default: (f.default || '').replace(/@\{domain\}$/, '@{upn_suffix}') } : f)) } });
   return (
     <>
       <Section title="Fields" actions={<Text size={200}>Prompted fields are shown to the operator. Others are computed from their template.</Text>}>
-        <Text size={200}>Templates: <code>{'{attr}'}</code> with filters <code>lower upper title trim ascii nospace first:N last:N replace:a:b default:x</code>, e.g. <code>{'{givenName|first:1|lower}{sn|lower|ascii}'}</code>. Also <code>{'{domain} {netbios} {date} {operator}'}</code>.</Text>
+        <Text size={200}>Templates: <code>{'{attr}'}</code> with filters <code>lower upper title trim ascii nospace first:N last:N replace:a:b default:x</code>, e.g. <code>{'{givenName|first:1|lower}{sn|lower|ascii}'}</code>. Also <code>{'{domain} {netbios} {date} {operator}'}</code>, and <code>{'{upn_suffix}'}</code> for the sign-in suffix chosen below.</Text>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowX: 'auto' }}>
           {o.fields.map((f, i) => (
             <div key={i} style={{ display: 'grid', gridTemplateColumns: '150px 150px 80px 90px 1fr 110px', gap: 8, alignItems: 'center', padding: 6, background: f.prompt ? tokens.colorBrandBackground2 : tokens.colorNeutralBackground3, borderRadius: 4 }}>
@@ -409,6 +422,13 @@ function OnboardEditor({ m, setM }: { m: OnboardMacro; setM: (m: Macro) => void 
         <Switch label="Let the operator choose the OU" checked={!!o.prompt_ou} onChange={(_, d) => setO('prompt_ou', !!d.checked)} />
         {o.prompt_ou && <OuPicker label="Limit OU choices to (optional)" multiple value={o.ou_choices || []} onChange={(v) => setO('ou_choices', v)} />}
         <TextField label="Object name (CN) template" value={o.cn_template} onChange={(v) => setO('cn_template', v)} />
+        {!!suffixes?.suffixes.length && (
+          <>
+            <SelectField label="Sign-in suffix ({upn_suffix})" value={o.upn_suffix || suffixes.domain} onChange={(v) => applySuffix({ upn_suffix: v === suffixes.domain ? '' : v })}
+              options={suffixes.all.map((s) => ({ value: s, label: `@${s}` }))} hint="Used where a template says {upn_suffix}, like the UPN field." />
+            <Switch label="Let the operator choose the sign-in suffix" checked={!!o.prompt_upn_suffix} onChange={(_, d) => applySuffix({ prompt_upn_suffix: !!d.checked })} />
+          </>
+        )}
         <ObjectPicker label="Always add to groups" types="group" multiple value={o.groups || []} onChange={(v) => setO('groups', v)} />
         <Switch label="Let the operator add more groups" checked={!!o.prompt_groups} onChange={(_, d) => setO('prompt_groups', !!d.checked)} />
         <ObjectPicker label="Copy group memberships from template user (optional)" types="user" value={o.copy_groups_from} onChange={(v) => setO('copy_groups_from', v || '')} />

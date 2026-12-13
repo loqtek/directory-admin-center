@@ -15,6 +15,7 @@ A self-hosted web console for Active Directory (Samba AD DC or Windows Server). 
 - **Onboarding and offboarding macros.** The macro author picks which fields the operator fills in. Everything else is computed from templates, for example `{givenName|first:1|lower}{sn|lower}`. Macros support bulk CSV onboarding, dry-run previews, and per-step control over offboarding.
 - **Custom macros** (Macros > Custom macros). Build your own from 24 kinds of step: change accounts and groups, create objects, DNS records, GPO links, LDAP reports, commands on a DC, web service messages. Ask for fields, run on picked objects / an OU / a group / an LDAP filter, with conditions and previews. Any macro can be shown in the quick actions. Every step needs its usual permission from whoever saves and whoever runs it.
 - **Live activity** (under Home). DC health, lockouts, wrong passwords, sign-ins and directory changes as they happen over LDAPS; a Samba DC's own logs over SSH; things that need attention.
+  - **Live hits:** one line per sign-in and per use of LDAP, file shares or RPC on every Samba DC, merged: who (user@domain), a best guess at the activity (a computer using LDAP and SYSVOL together is most likely a Group Policy refresh), computer and IP, protocol, realm, DC and result. Read from each DC's sign-in log (Samba's auth audit at level 4) over SSH. The DC can't see which program on the computer asked.
 - **Certificates** (under Live activity). A certificate authority: create (wizard) or import root and intermediate CAs, RSA or ECDSA; issue web, DC (LDAPS), computer, user and code-signing certificates; approve certificate requests; revoke and publish CRLs; install LDAPS certificates on Samba DCs; publish CAs to Active Directory. Private keys are encrypted at rest.
 - **Deploy software** (Macros > Deploy software). Creates a GPO whose computer startup script (PowerShell, as SYSTEM) installs a program only where it's missing.
   - Detection: name in Programs and Features (with an optional minimum version, which also handles upgrades), a file path, or an MSI product code.
@@ -34,6 +35,7 @@ A self-hosted web console for Active Directory (Samba AD DC or Windows Server). 
 - **Remove from the console only**, for DC entries whose domain is gone or belongs to another domain. Active Directory isn't touched.
 - **Proxmox / LXC.** The add-DC checks test POSIX ACLs and `security.*` attributes on the server. When they're missing, the console shows the exact fix: back up, restore as a privileged container, `acltype=posixacl` or `acl=1`. The same appears under "How to fix" for failing SYSVOL replication. **Test** (on each row of SYSVOL replication, and in the Proxmox card of Add a domain controller) checks an existing DC for real: disk, Samba ACLs, SYSVOL permissions, files against the PDC's, and SMB access.
 - **Domain settings.** Default password policy and fine-grained password policies (FGPP), FSMO roles and transfer, sites and subnets, trusts, enabling the Recycle Bin, and DNS zones and records.
+- **Sign-in name suffixes** (Domain > Overview). Extra UPN suffixes on the same domain, so people can sign in as name@ad.example.org as well as name@ the domain's own name. Pick the suffix when adding a user or in an onboarding macro ({upn_suffix}); sign-in routes name@suffix to the right domain.
 - **Group Policy, no SSH needed.**
   - Create, link, enforce, disable and delete GPOs; edit Registry.pol in a form; edit any SYSVOL file. Versions and client-side extensions (CSEs) are bumped correctly; a settings report is generated from the policy files.
   - SYSVOL is reached over **SMB as the signed-in user**, like GPMC. The GPO folder gets the file-system ACL derived from the GPO's AD permissions, so `samba-tool ntacl sysvolcheck` and GPMC consistency checks pass.
@@ -125,13 +127,15 @@ Sign in as `Administrator` with the password from `LAB_ADMIN_PASSWORD` (default 
 | LDAP | LDAPS 636 (default) or StartTLS 389 | LDAPS 636 (needs a DC certificate) or StartTLS |
 | Password changes | require TLS (LDAPS/StartTLS) | require TLS |
 | SSH features | OpenSSH + `samba-tool`, `testparm`, `smbcontrol` | OpenSSH Server + RSAT PowerShell modules (`GroupPolicy`, `DnsServer`, `ActiveDirectory`), `repadmin` |
-| SSH user | root, or a user with passwordless `sudo` (enable "Use sudo") | a local/domain admin; default shell can be cmd or PowerShell |
+| SSH user | root, a user with full passwordless `sudo`, or a **limited user** that may only run the console's helper as root (least privilege, see below) | a local/domain admin, or a delegated account (DnsAdmins, Group Policy Creator Owners, Event Log Readers); default shell can be cmd or PowerShell |
 
 - **Directory changes always use LDAP as the signed-in user.**
 - **Group Policy files use SMB (port 445) as the signed-in user** by default. Local console users use the service account.
 - **SSH is only used for smb.conf, services, DNS writes, the console, "Replicate now"/KCC and DC log files.**
   - Samba GPO create/delete, `samba-tool` and DNS writes still authenticate to AD *as you*. Your password is passed on stdin and never appears on a command line.
   - Windows commands run as the SSH account.
+- **Least-privileged SSH account on Samba DCs.** Choose "Limited helper" in Settings > Domain controllers and run the setup script it shows once as root on the DC. It creates an ordinary account whose only sudo right is `/usr/local/sbin/adac-helper`, a short script with fixed actions (config files with backups, service restarts, DC logs, the sign-in log, LDAPS certificates, SYSVOL resets and replication runs) that checks its own arguments. It refuses new smb.conf settings that would run programs as root. Adding or removing DCs, setting up SYSVOL replication and DC backups still need root or full sudo; the DC form lists what each feature needs, and Test SSH reports what the account can do.
+- **Windows DCs** can use a delegated account instead of a Domain Admin; the DC form lists which group each feature needs and has a PowerShell script that creates one. Some features (Replicate now, services) still need more rights.
 - **SSH host keys are pinned on first use.** Reset a pinned key in Settings if you rebuild a DC.
 - **TLS verification is off by default** because most DCs use internal CAs. Turn it on per DC and paste your CA certificate to verify.
 

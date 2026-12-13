@@ -4,12 +4,14 @@ import { Badge, Button, Card, CardHeader, Checkbox, Text } from '@fluentui/react
 import { AddRegular, ArrowSyncRegular, DeleteRegular, SaveRegular, ArrowSwapRegular } from '@fluentui/react-icons';
 import { api } from '../api.ts';
 import {
-  DataTable, ErrorBar, Info, KeyValues, Loading, ObjectPicker, Page, SelectField, SimpleDialog, TextField, useAsync, useUi,
+  DataTable, ErrorBar, Info, KeyValues, Loading, ObjectPicker, Page, SelectField, SimpleDialog, TextField, errorText, setUpnSuffixCache, useAsync, useUi,
 } from '../components/common.tsx';
+import type { UpnSuffixes } from '../components/common.tsx';
+import { useAuth } from '../App.tsx';
 import ObjectPanel from '../components/ObjectPanel.tsx';
 import RoleMigration from './RoleMigration.tsx';
 import { dnName, fmtDate } from '../util.ts';
-import type { DcConfig } from '../types.ts';
+import type { ApiError, DcConfig } from '../types.ts';
 
 const ROLE_NAMES: Record<string, string> = { schema: 'Schema master', naming: 'Domain naming master', pdc: 'PDC emulator', rid: 'RID master', infrastructure: 'Infrastructure master', domaindns: 'DomainDnsZones master', forestdns: 'ForestDnsZones master' };
 
@@ -30,6 +32,48 @@ export interface DomainInfo {
   fsmo: Record<string, { server?: string; owner_dn?: string }>;
   domain_controllers: { name: string; host: string; os: string }[];
   counts: Record<string, number>;
+}
+
+/** The domain's name plus its extra sign-in suffixes (UPN suffixes), with add and remove. */
+function SuffixCard() {
+  const { me } = useAuth();
+  const can = (me.permissions || []).includes('domain.suffixes');
+  const q = useAsync(() => api.get<UpnSuffixes>('/api/domain/upn-suffixes'), []);
+  const [adding, setAdding] = useState<string | null>(null);
+  const { notify, confirm } = useUi();
+  const save = async (suffixes: string[], msg: string, force = false): Promise<boolean> => {
+    try {
+      const r = await api.put<UpnSuffixes>('/api/domain/upn-suffixes', { suffixes, force });
+      setUpnSuffixCache(r); q.setData(r); notify.success(msg); return true;
+    } catch (e) {
+      if ((e as ApiError).status === 409 && !force && await confirm({ title: 'Remove it anyway?', message: errorText(e), danger: true, confirmLabel: 'Remove anyway' })) {
+        return save(suffixes, msg, true);
+      }
+      notify.error(e); return false;
+    }
+  };
+  const d = q.data;
+  const rows = d ? d.all.map((s) => ({ suffix: s, primary: s === d.domain })) : [];
+  return (
+    <Card>
+      <CardHeader header={<Text weight="semibold">Sign-in name suffixes</Text>}
+        description="People can sign in as name@suffix with any of these. Changing them is forest-wide and needs Enterprise Admin rights."
+        action={can ? <Button size="small" icon={<AddRegular />} onClick={() => setAdding('')}>Add</Button> : undefined} />
+      <ErrorBar error={q.error} />
+      <DataTable compact getKey={(r) => r.suffix} rows={rows} loading={q.loading}
+        columns={[
+          { key: 'suffix', label: 'Suffix', render: (r) => <span>{r.suffix}{r.primary && <Badge appearance="outline" style={{ marginLeft: 6 }}>Domain</Badge>}</span> },
+          { key: 'x', label: '', render: (r) => (can && !r.primary && d ? <Button size="small" appearance="subtle" icon={<DeleteRegular />} aria-label={`Remove ${r.suffix}`}
+            onClick={async () => { if (await confirm({ title: `Remove ${r.suffix}`, message: `People can no longer sign in as name@${r.suffix}`, danger: true })) save(d.suffixes.filter((s) => s !== r.suffix), 'Suffix removed'); }} /> : null) },
+        ]} />
+      {adding !== null && d && (
+        <SimpleDialog open title="Add a sign-in name suffix" onClose={() => setAdding(null)}
+          actions={<><Button appearance="primary" disabled={!adding.trim()} onClick={async () => { if (await save([...d.suffixes, adding], 'Suffix added')) setAdding(null); }}>Add</Button><Button onClick={() => setAdding(null)}>Cancel</Button></>}>
+          <TextField label="Suffix" value={adding} onChange={setAdding} placeholder="ad.example.org" hint={`Then users can be given sign-in names like name@suffix in addition to name@${d.domain}.`} />
+        </SimpleDialog>
+      )}
+    </Card>
+  );
 }
 
 function Overview() {
@@ -72,6 +116,7 @@ function Overview() {
             <CardHeader header={<Text weight="semibold">Domain controllers in directory</Text>} />
             <DataTable compact getKey={(r) => r.name} rows={data.domain_controllers} columns={[{ key: 'name', label: 'Name' }, { key: 'host', label: 'DNS name' }, { key: 'os', label: 'OS' }]} />
           </Card>
+          <SuffixCard />
         </div>
       )}
       {transfer && (

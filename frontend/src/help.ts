@@ -30,6 +30,7 @@ export const HELP: Record<string, HelpEntry> = {
       ['Sign-ins', 'Lockouts, wrong passwords and last sign-ins come from the DCs over LDAPS. Samba only counts wrong passwords when the domain has a lockout policy. **Record sign-ins** shows every attempt with where it came from; it adds one line to that DC\'s smb.conf and restarts Samba on it.'],
       ['Directory changes', 'Every object created, changed or deleted, with the attributes that changed, read over LDAPS from the DC you\'re connected to. The directory doesn\'t record who made a change.'],
       ['Console', 'What people do in this console, as it happens. The full history is in the Audit log.'],
+      ['Live hits', 'One line per sign-in and per use of LDAP, file shares (SMB) or RPC, on every Samba DC that records sign-ins, merged into one list: who (user@domain), what they were probably doing, the computer and IP address, how (protocol), realm, DC and result. The DC never sees which program on the computer asked, so the activity is a **best guess** from the pattern: a computer using LDAP and SYSVOL within a minute is most likely a Group Policy refresh. DCs that only record sign-ins (an older setting) show an **Update** button on the Sign-ins tab.'],
       ['DC logs', 'Follows a Samba DC\'s own logs over SSH (LDAP has no access to log files). The reader stops by itself when you leave the page.'],
       ['Staying signed in', 'Automatic updates don\'t count as activity: after the idle time without mouse or keyboard, you\'re signed out as usual.'],
     ],
@@ -170,7 +171,7 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Manage macros',
     intro: 'Define what operators fill in and what is computed.',
     sections: [
-      ['Fields', '**Ask** shows the field to the operator, **Required** makes it mandatory, **Template** computes a value, e.g. {givenName|first:1|lower}{sn|lower}. Filters: lower, upper, title, trim, ascii, nospace, first:N, last:N, replace:a:b, default:x. Variables: {domain} {netbios} {date} {operator}.'],
+      ['Fields', '**Ask** shows the field to the operator, **Required** makes it mandatory, **Template** computes a value, e.g. {givenName|first:1|lower}{sn|lower}. Filters: lower, upper, title, trim, ascii, nospace, first:N, last:N, replace:a:b, default:x. Variables: {domain} {netbios} {date} {operator}, and {upn_suffix}: the sign-in suffix set under Placement (the domain unless you pick an extra one in Domain > Overview).'],
       ['Groups and OU', 'Fixed groups and OU, or let the operator choose from a list, or copy groups from a template user.'],
     ],
   },
@@ -203,6 +204,7 @@ export const HELP: Record<string, HelpEntry> = {
     sections: [
       ['FSMO roles', '**PDC emulator**: password changes, lockouts, time source. **RID master**: hands out ID pools for new objects. **Infrastructure master**: cross-domain references. **Schema master** and **Domain naming master**: forest-wide changes.'],
       ['Transfer', 'Moves a role to another online DC cleanly. Do this before taking the current holder offline (maintenance, decommissioning). The target DC must be reachable.'],
+      ['Sign-in name suffixes', 'Extra names people can sign in with, on the same domain: with **ad.example.org** added, a user can sign in as name@ad.example.org as well as name@ the domain. The same DCs answer both. Pick the suffix when adding a user or in an onboarding macro ({upn_suffix}). Only sign-in names change; computers still join the domain by its own name. Changing the list is forest-wide and needs Enterprise Admin rights. Removing a suffix that accounts still use asks first, since those people could no longer sign in with it.'],
     ],
   },
   '/backup/snapshots': {

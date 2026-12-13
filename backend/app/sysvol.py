@@ -210,6 +210,11 @@ class SshSysvol:
     def __enter__(self):
         self.r = Remote(self.ad.dc).__enter__()
         self.windows = self.r.windows
+        try:  # GPO files are root's on a Samba DC; the limited helper doesn't hand out file access
+            self.r.require_root("Editing Group Policy files over SSH")
+        except RemoteError:
+            self.r.__exit__(None, None, None)
+            raise
         return self
 
     def __exit__(self, *a):
@@ -249,7 +254,7 @@ class SshSysvol:
         self.r.write_file(self._p(rel), data, backup=False, mkdirs=mkdirs)
         if mkdirs and not self.r.windows:
             # files written as root bypass Samba's ACL handling: re-apply SYSVOL ACLs
-            self.r.run("samba-tool ntacl sysvolreset", timeout=300)
+            self.r.root("sysvolreset", timeout=300)
 
     def mkdir(self, rel: str):
         p = self._p(rel)

@@ -481,6 +481,24 @@ export function useOuTree(): OuNode[] {
 }
 export function invalidateOuCache() { ouCache = null; }
 
+/** The domain's sign-in name suffixes: the domain itself first, then any extra UPN suffixes. */
+export interface UpnSuffixes {
+  domain: string;
+  suffixes: string[];
+  all: string[];
+}
+
+let suffixCache: UpnSuffixes | null = null;
+export function useUpnSuffixes(): UpnSuffixes | null {
+  const [v, setV] = useState<UpnSuffixes | null>(suffixCache);
+  useEffect(() => {
+    if (suffixCache) return;
+    api.get<UpnSuffixes>('/api/domain/upn-suffixes').then((d) => { suffixCache = d; setV(d); }).catch(() => {});
+  }, []);
+  return v;
+}
+export function setUpnSuffixCache(v: UpnSuffixes | null) { suffixCache = v; }
+
 export function OuPicker(props: PickerBase & PickerValue & { restrictTo?: string[] }) {
   const { label = 'Organizational unit', required, hint, restrictTo } = props;
   const ous = useOuTree();

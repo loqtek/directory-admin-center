@@ -12,7 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api.ts';
 import {
   CommandBar, DataTable, ErrorBar, Info, KeyValues, Loading, ObjectPicker, SelectField, SimpleDialog, StatusBadge,
-  TextField, kindIcon, useAsync, useUi, invalidateOuCache,
+  TextField, kindIcon, useAsync, useUi, useUpnSuffixes, invalidateOuCache,
 } from './common.tsx';
 import { DeleteDialog, MoveDialog, ResetPasswordDialog } from './dialogs.tsx';
 import { all, dnName, fmtDate, first, ouPath, parentDn, prettyValue } from '../util.ts';
@@ -624,6 +624,7 @@ export default function ObjectPanel({ dn, open, onClose, onChanged }: { dn: stri
   const [tab, setTab] = useState('overview');
   const [dialog, setDialog] = useState<'reset' | 'move' | 'delete' | 'rename' | null>(null);
   const [renameTo, setRenameTo] = useState('');
+  const suffixes = useUpnSuffixes();
   const { notify } = useUi();
   const nav = useNavigate();
   useEffect(() => { setTab('overview'); }, [curDn]);
@@ -707,7 +708,7 @@ export default function ObjectPanel({ dn, open, onClose, onChanged }: { dn: stri
               )}
               {tab === 'account' && <AccountTab obj={obj} reload={changed} />}
               {tab === 'general' && kind === 'user' && (
-                <AttrForm obj={obj} onSaved={changed} fields={[...USER_GENERAL, { attr: 'userPrincipalName', label: 'User logon name (UPN)' }, { attr: 'sAMAccountName', label: 'Pre-Windows 2000 logon name' }]} />
+                <AttrForm obj={obj} onSaved={changed} fields={[...USER_GENERAL, { attr: 'userPrincipalName', label: 'User logon name (UPN)', hint: suffixes?.suffixes.length ? `Can end in ${suffixes.all.map((s) => `@${s}`).join(', ')}` : undefined }, { attr: 'sAMAccountName', label: 'Pre-Windows 2000 logon name' }]} />
               )}
               {tab === 'general' && kind === 'group' && (
                 <GroupGeneral obj={obj} onSaved={changed} />

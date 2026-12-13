@@ -164,6 +164,21 @@ def diagnose(dc: dict) -> dict:
             add("Management tools", not missing, out.replace("\r", "")[:300],
                 None if not missing else f"Install RSAT for: {', '.join(missing)} (Install-WindowsFeature RSAT-AD-Tools, "
                                          "GPMC, RSAT-DNS-Server).", warn=bool(missing))
+            # which delegated groups the account is in, and so which features will work
+            code, out, _ = _exec(t, 'powershell -NoProfile -Command "whoami /groups /fo csv | ConvertFrom-Csv | ForEach-Object { $_.\'Group Name\' }"')
+            groups = {g.strip().split("\\")[-1].lower() for g in out.splitlines() if g.strip()}
+            if code == 0 and groups:
+                admin = bool(groups & {"domain admins", "enterprise admins", "administrators"})
+                if admin:
+                    add("Permissions", True, "An administrator: every feature works. For least privilege, use a delegated account "
+                        "instead (see What this SSH account needs).")
+                else:
+                    have = [(label, g in groups) for g, label in (("dnsadmins", "DNS"), ("group policy creator owners", "creating GPOs"),
+                                                                   ("event log readers", "event logs"), ("server operators", "services"))]
+                    add("Permissions", True, "Delegated account. Works: replication status, console"
+                        + "".join(f", {label}" for label, ok in have if ok)
+                        + ". Doesn't: Replicate now / KCC (Domain Admins)" + "".join(f", {label}" for label, ok in have if not ok) + ".",
+                        warn=not all(ok for _, ok in have))
         else:
             code, out, err = _exec(t, "id -un; hostname -f 2>/dev/null || hostname; uname -sr")
             if not add("Run a command", code == 0, (out or err).replace("\n", " · ")[:300], None if code == 0 else
@@ -171,7 +186,30 @@ def diagnose(dc: dict) -> dict:
                 return result
             whoami = out.splitlines()[0] if out else ""
             prefix = ""
-            if whoami != "root":
+            from .privhelper import HELPER_PATH, HELPER_VERSION
+            from .remote import privilege_of
+            if whoami == "root":
+                add("Privileges", True, "Signed in as root: every feature works.")
+            elif privilege_of(ssh) == "helper":
+                code, hv, err = _exec(t, f"sudo -n {HELPER_PATH} version")
+                hv = hv.strip()
+                ok = code == 0 and hv.isdigit()
+                if not add("Limited helper", ok and int(hv) >= HELPER_VERSION,
+                           (f"Version {hv}. Day-to-day work runs through it: smb.conf and other config files, services, DC logs, "
+                            "the sign-in log, LDAPS certificates, SYSVOL permission resets and replication runs. "
+                            "Adding or removing DCs, setting up SYSVOL replication and DC backups need root.") if ok else (err or hv)[:200],
+                           None if ok and int(hv) >= HELPER_VERSION else
+                           ("The helper on the DC is older than this console needs: run the setup script again as root." if ok else
+                            f"Run the least-privilege setup script on the DC as root, so {user} may run {HELPER_PATH} with sudo "
+                            "(Settings > Domain controllers > Least-privilege setup).")):
+                    return result
+                code, _, _ = _exec(t, "sudo -n true")
+                if code == 0:
+                    add("Only the helper", True, f"{user} also has full sudo, so the helper doesn't limit anything. "
+                        "Remove its other sudo rules to get least privilege.", warn=True)
+                else:
+                    add("Only the helper", True, f"{user} can't use sudo for anything else. Good.")
+            elif whoami != "root":
                 if ssh.get("sudo"):
                     code, _, err = _exec(t, "sudo -n true")
                     if not add("sudo without password", code == 0, "OK" if code == 0 else err[:200],

@@ -129,6 +129,20 @@ def default_dc():
     return dcs[0] if dcs else None
 
 
+def known_suffixes() -> dict[str, list[str]]:
+    """Extra UPN suffixes per domain, as last read from AD: {domain: [suffix, ...]}."""
+    return db.get_setting("upn_suffixes", {}) or {}
+
+
+def remember_suffixes(domain: str, suffixes: list[str]):
+    """Keep a copy of a domain's UPN suffixes, so sign-in can route user@suffix before anyone is signed in."""
+    known = known_suffixes()
+    key = (domain or "").lower()
+    if known.get(key) != suffixes:
+        known[key] = suffixes
+        db.set_setting("upn_suffixes", known)
+
+
 def dc_for_username(username: str):
     """Pick a DC from the sign-in name when several domains are configured:
     user@domain (exact domain, or a UPN suffix that is a parent/child of it) or
@@ -142,6 +156,9 @@ def dc_for_username(username: str):
     if "@" in name:
         suffix = name.rsplit("@", 1)[1]
         matches = [d for d in dcs if d["domain"].lower() == suffix]
+        if not matches:  # an extra sign-in suffix of one of the domains (UPN suffix)
+            owners = {dom for dom, sfx in known_suffixes().items() if suffix in sfx}
+            matches = [d for d in dcs if d["domain"].lower() in owners]
         if not matches:
             matches = [d for d in dcs if d["domain"].lower().endswith("." + suffix) or suffix.endswith("." + d["domain"].lower())]
     elif "\\" in name:

@@ -1,6 +1,7 @@
 """Domain-wide features: info, password policies (default + fine-grained), FSMO,
 sites & subnets, trusts, AD Recycle Bin, DNS (read via LDAP)."""
 import base64
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -82,8 +83,75 @@ def info(ad: AD = Depends(ad_dep)):
     }
 
 
+# --------------------------------------------------------------- sign-in name suffixes (UPN suffixes)
+# Extra names people can sign in with, e.g. john@ad.example.org on the domain ad.example.com. They live on the
+# forest's Partitions container (like "Alternative UPN suffixes" in AD Domains and Trusts).
+_SUFFIX_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _partitions(ad: AD) -> str:
+    return "CN=Partitions," + ad.info["config_nc"]
+
+
+def upn_suffixes(ad: AD) -> list[str]:
+    """The domain's extra UPN suffixes (lower case, sorted). Remembered so sign-in can route them before anyone is signed in."""
+    try:
+        part = ad.get(_partitions(ad), ["uPNSuffixes"])
+    except LdapError:
+        return []
+    vals = sorted({str(v).strip().lower().strip(".") for v in ((part or {}).get("attributes") or {}).get("uPNSuffixes", []) if str(v).strip()})
+    dcstore.remember_suffixes(ad.info["domain"], vals)
+    return vals
+
+
+@router.get("/upn-suffixes")
+def get_upn_suffixes(ad: AD = Depends(ad_dep)):
+    domain = ad.info["domain"].lower()
+    extra = [s for s in upn_suffixes(ad) if s != domain]
+    return {"domain": domain, "suffixes": extra, "all": [domain, *extra]}
+
+
+class SuffixesIn(BaseModel):
+    suffixes: list[str]
+    force: bool = False  # remove a suffix even though accounts still use it
+
+
+@router.put("/upn-suffixes")
+def put_upn_suffixes(body: SuffixesIn, ad: AD = Depends(ad_dep)):
+    domain = ad.info["domain"].lower()
+    clean: list[str] = []
+    for raw in body.suffixes:
+        s = raw.strip().lower().strip(".")
+        if not s or s == domain or s in clean:
+            continue
+        if not _SUFFIX_RE.match(s):
+            raise HTTPException(400, f"'{raw.strip()}' isn't a DNS-style name (like ad.example.org)")
+        clean.append(s)
+    before = upn_suffixes(ad)
+    removed = [s for s in before if s not in clean]
+    if removed and not body.force:
+        in_use = []
+        for s in removed:
+            n = len(ad.search(ad.base, f"(userPrincipalName=*@{adutil.escape_filter(s)})", attrs=["1.1"], limit=10000))
+            if n:
+                in_use.append(f"{s} ({n} account{'s' if n != 1 else ''})")
+        if in_use:
+            raise HTTPException(409, "Still used as the sign-in name of: " + ", ".join(in_use)
+                                + ". Those people couldn't sign in with it any more. Change their sign-in names first, or remove it anyway.")
+    try:
+        ad.modify(_partitions(ad), {"uPNSuffixes": ("replace", clean)})
+    except LdapError as e:
+        audit(ad, "domain.upn_suffixes", domain, False, {"suffixes": clean, "error": e.message})
+        if "insufficientAccessRights" in e.message or "Access denied" in e.message:
+            raise HTTPException(403, "Changing sign-in name suffixes needs Enterprise Admin rights (it's a forest-wide setting).")
+        raise HTTPException(e.status, e.message)
+    dcstore.remember_suffixes(ad.info["domain"], clean)
+    audit(ad, "domain.upn_suffixes", domain, True, {"added": [s for s in clean if s not in before], "removed": removed})
+    return {"domain": domain, "suffixes": clean, "all": [domain, *clean]}
+
+
 # --------------------------------------------------------------- password policy
-POLICY_ATTRS = ["minPwdLength", "pwdHistoryLength", "maxPwdAge", "minPwdAge", "pwdProperties",
+POLICY_ATTRS =["minPwdLength", "pwdHistoryLength", "maxPwdAge", "minPwdAge", "pwdProperties",
                 "lockoutThreshold", "lockoutDuration", "lockOutObservationWindow"]
 
 

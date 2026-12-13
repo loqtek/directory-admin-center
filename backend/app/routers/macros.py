@@ -47,7 +47,7 @@ DEFAULT_MACROS = [
                 {"attr": "sAMAccountName", "label": "Username", "prompt": False,
                  "default": "{givenName|first:1|lower|ascii}{sn|lower|ascii|first:19}"},
                 {"attr": "userPrincipalName", "label": "UPN", "prompt": False,
-                 "default": "{givenName|lower|ascii}.{sn|lower|ascii}@{domain}"},
+                 "default": "{givenName|lower|ascii}.{sn|lower|ascii}@{upn_suffix}"},
                 {"attr": "mail", "label": "Email", "prompt": False, "default": "{givenName|lower|ascii}.{sn|lower|ascii}@{domain}"},
             ],
         },
@@ -239,6 +239,13 @@ def _onboard_plan(ad: AD, macro: dict, values: dict):
     ctx = _context(ad, values)
     attrs = {}
     missing = []
+    # {upn_suffix}: the sign-in name suffix: the operator's choice (if the macro asks), else the macro's, else the domain
+    suffix = ((values.get("__upn_suffix") if cfg.get("prompt_upn_suffix") else "") or cfg.get("upn_suffix") or "").strip().lower()
+    if suffix and suffix != ad.info["domain"].lower():
+        from .domain import upn_suffixes
+        if suffix not in upn_suffixes(ad):
+            missing.append(f"Sign-in name suffix '{suffix}' isn't set up for this domain (Domain > Overview)")
+    ctx["upn_suffix"] = suffix or ad.info["domain"]
     # prompted fields first so computed templates can reference them
     for f in cfg["fields"]:
         if f.get("prompt"):

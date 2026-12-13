@@ -33,6 +33,8 @@ export interface SshConfig {
   private_key: string;
   passphrase: string;
   sudo: boolean;
+  /** How the console gets root: 'root', full 'sudo', or the limited 'helper'. Older entries only have sudo. */
+  privilege?: 'root' | 'sudo' | 'helper';
   host_key: string;
   has_password?: boolean;
   has_private_key?: boolean;

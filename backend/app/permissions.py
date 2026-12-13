@@ -39,6 +39,7 @@ PERMISSIONS = [
     ("domain.policy", "Infrastructure", "Edit password policies", "Default domain policy and fine-grained policies."),
     ("domain.sites", "Infrastructure", "Edit sites & subnets", ""),
     ("domain.roles", "Infrastructure", "Move FSMO roles", "Transfer or seize operations master roles; remove dead DCs."),
+    ("domain.suffixes", "Infrastructure", "Edit sign-in name suffixes", "Extra names people can sign in with (UPN suffixes). Forest-wide."),
     ("replication.manage", "Infrastructure", "Manage replication", "Site links, DC replication options, connections, replicate now, KCC, end-to-end test."),
     ("dcs.manage", "Infrastructure", "Manage DC config, services & console", "Read/edit smb.conf and other DC files, start/stop services, run commands on DCs, set up SYSVOL replication."),
     ("dcs.add", "Infrastructure", "Add and remove domain controllers", "Turn a Linux server into a new Samba DC, or demote / clean up a DC (runs as you, or as the service account)."),
@@ -56,7 +57,7 @@ ALL = [p[0] for p in PERMISSIONS]
 BUILTIN = {
     "admin": {"name": "Admin", "description": "Everything, including console settings.", "permissions": ALL, "locked": True},
     "operator": {"name": "Operator", "description": "Manages Active Directory; no console settings, DC consoles or backups.",
-                 "permissions": [p for p in ALL if p not in ("settings.manage", "dcs.manage", "dcs.add", "backups.manage", "domain.roles",
+                 "permissions": [p for p in ALL if p not in ("settings.manage", "dcs.manage", "dcs.add", "backups.manage", "domain.roles", "domain.suffixes",
                                                              "snapshots.restore", "certs.issue", "certs.manage")]},
     "readonly": {"name": "Read-only", "description": "Can browse everything but change nothing.", "permissions": ["audit.view"]},
 }
@@ -103,6 +104,7 @@ RULES = [
     ("W", r"^/api/domain/(password-policy|fgpp)", "domain.policy"),
     ("W", r"^/api/domain/(sites|subnets)", "domain.sites"),
     ("W", r"^/api/domain/fsmo", "domain.roles"),
+    ("W", r"^/api/domain/upn-suffixes", "domain.suffixes"),
     ("W", r"^/api/roles/(move|remove-dead-dc)", "domain.roles"),
     ("W", r"^/api/roles/preflight", "domain.roles"),
     ("W", r"^/api/domain/(deleted|recycle-bin)", "recyclebin.restore"),

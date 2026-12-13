@@ -1,4 +1,4 @@
-﻿"""Remove a domain controller from the domain.
+"""Remove a domain controller from the domain.
 
 * Online Samba DC with SSH: `samba-tool domain demote` runs on the DC itself (it hands its changes to
   another DC and removes its own objects), then Samba is stopped there and, optionally, the server is
@@ -124,6 +124,7 @@ def _preflight(ad: AD, b: RemoveIn):
         else:
             try:
                 with Remote(rec) as r:
+                    r.require_root("Demoting it")
                     st = r.run("command -v samba-tool >/dev/null && echo tool; [ -d /run/systemd/system ] && echo systemd; id -u")["stdout"]
                 if "tool" not in st:
                     raise RemoteError("samba-tool isn't installed there")

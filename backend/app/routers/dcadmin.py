@@ -218,12 +218,12 @@ def write_file(dc_id: int, body: FileIn, request: Request):
                 audit(s, "dc.file_write", f"{dc['name']}:{body.path}", False, {"error": "testparm failed"})
                 raise HTTPException(400, "testparm rejected the configuration:\n" + v["output"][-3000:])
         try:
-            r.write_file(body.path, body.content.encode(), backup=True)
+            r.write_config(body.path, body.content.encode())
         except RemoteError as e:
             audit(s, "dc.file_write", f"{dc['name']}:{body.path}", False, {"error": e.message})
             raise HTTPException(e.status, e.message)
         if is_smb and body.reload:
-            rr = r.run("smbcontrol all reload-config")
+            rr = r.root("reload")
             result["reload"] = {"ok": rr["code"] == 0, "output": rr["stdout"] + rr["stderr"]}
     audit(s, "dc.file_write", f"{dc['name']}:{body.path}", True, {"reloaded": body.reload and is_smb})
     return result
@@ -242,7 +242,11 @@ def restore_file(dc_id: int, body: RestoreIn, request: Request):
     if body.path not in _allowed_files(dc) or not body.backup.startswith(body.path + ".bak."):
         raise HTTPException(403, "Invalid backup")
     with _remote(dc) as r:
-        r.write_file(body.path, r.read_file(body.backup), backup=True)
+        try:
+            r.restore_config(body.path, body.backup)
+        except RemoteError as e:
+            audit(s, "dc.file_restore", f"{dc['name']}:{body.path}", False, {"backup": body.backup, "error": e.message})
+            raise HTTPException(e.status, e.message)
     audit(s, "dc.file_restore", f"{dc['name']}:{body.path}", True, {"backup": body.backup})
     return {"ok": True}
 
@@ -302,7 +306,7 @@ def service_action(dc_id: int, body: ServiceIn, request: Request):
             verb = {"start": "Start-Service", "stop": "Stop-Service", "restart": "Restart-Service"}[body.action]
             res = r.powershell(f"{verb} -Name '{body.name}' -Force")
         else:
-            res = r.run(f"systemctl {body.action} {shlex.quote(body.name)}", timeout=180)
+            res = r.root("service", body.name, body.action, timeout=180)
     ok = res["code"] == 0
     audit(s, "dc.service", f"{dc['name']}:{body.name}", ok, {"action": body.action, "output": res["stderr"][-500:]})
     if not ok:

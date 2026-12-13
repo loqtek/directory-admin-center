@@ -304,7 +304,7 @@ def _sysvolreset(rec):
 
 def _sysvolreset_strict(rec):
     with Remote(rec) as r:
-        r.check("samba-tool ntacl sysvolreset", timeout=900)
+        r.root_check("sysvolreset", timeout=900)
 
 
 def _sync_one(ad: AD, body: SyncIn, src_rel: str, target: str, src_tree: dict, src_files: dict, root_mapped: bool):

@@ -12,7 +12,7 @@ import {
 } from '@fluentui/react-icons';
 import { useAuth } from '../App.tsx';
 import { api } from '../api.ts';
-import { useUi } from './common.tsx';
+import { setUpnSuffixCache, useUi } from './common.tsx';
 import { EditQuickActions, useQuickActions } from './QuickActions.tsx';
 import type { DcConfig, DirObject, ThemeMode } from '../types.ts';
 
@@ -186,7 +186,7 @@ function DcSwitcher() {
   return (
     <Dropdown size="small" value={me.dc ? `DC: ${me.dc.name}` : 'DC'} selectedOptions={[String(me.dc?.id)]} style={{ minWidth: 150 }}
       onOptionSelect={async (_, d) => {
-        try { await api.post('/api/auth/dc', { dc_id: Number(d.optionValue) }); await refresh(); notify.success('Switched domain controller'); } catch (e) { notify.error(e); }
+        try { await api.post('/api/auth/dc', { dc_id: Number(d.optionValue) }); setUpnSuffixCache(null); await refresh(); notify.success('Switched domain controller'); } catch (e) { notify.error(e); }
       }}>
       {dcs.filter((d) => d.enabled !== false).map((d) => <Option key={d.id} value={String(d.id)} text={d.name}>{d.name} <span style={{ opacity: 0.6, fontSize: 12 }}>({d.domain || d.host})</span></Option>)}
     </Dropdown>

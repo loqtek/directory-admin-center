@@ -132,6 +132,7 @@ def run_backup(dc: dict, actor: str, scheduled=False) -> dict:
     enc_path, meta_path = _paths(bid)
     t0 = time.time()
     with Remote(dc) as r:
+        r.require_root("A DC backup (it reads the whole AD database, password hashes included)")
         try:
             res = r.run(f"mkdir -p {shlex.quote(remote_dir)} && chmod 700 {shlex.quote(remote_dir)} && "
                         f"samba-tool domain backup offline --targetdir={shlex.quote(remote_dir)} 2>&1; "

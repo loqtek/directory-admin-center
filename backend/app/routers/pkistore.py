@@ -8,7 +8,6 @@ only leave through an explicit, audited export.
 import base64
 import datetime as dt
 import re
-import shlex
 import socket
 import ssl
 import threading
@@ -722,16 +721,6 @@ def trust_ldaps(ca_id: int, b: TrustIn, request: Request):
     return {"results": results}
 
 
-TLS_FILES = r'''
-p=$(testparm -s --parameter-name="private dir" 2>/dev/null); [ -n "$p" ] || p=/var/lib/samba/private
-for n in keyfile certfile cafile; do
-  v=$(testparm -s --parameter-name="tls $n" 2>/dev/null)
-  case "$v" in /*) ;; "") v="$p/tls/$(echo $n | sed 's/keyfile/key.pem/;s/certfile/cert.pem/;s/cafile/ca.pem/')";; *) v="$p/$v";; esac
-  echo "$n=$v"
-done
-echo "systemd=$([ -d /run/systemd/system ] && systemctl cat samba-ad-dc >/dev/null 2>&1 && echo 1)"
-'''
-
 
 def _served_sha(dc) -> str:
     ctx = ssl.create_default_context()
@@ -775,26 +764,21 @@ def install_dc(cert_id: int, b: InstallIn, request: Request):
     steps = []
     try:
         with Remote(dc) as r:
-            f = dict(x.split("=", 1) for x in r.check(TLS_FILES)["stdout"].splitlines() if "=" in x)
-            restart = "systemctl restart samba-ad-dc" if f.get("systemd") else ""
+            f = dict(x.split("=", 1) for x in r.root_check("tls-paths")["stdout"].splitlines() if "=" in x)
+            restart = bool(f.get("systemd"))
+            written = [k for k, text in parts.items() if text]
 
-            def rollback():
-                for k in parts:
-                    q = shlex.quote(f[k])
-                    r.run(f"if [ -f {q}.adac-{ts} ]; then mv -f {q}.adac-{ts} {q}; else rm -f {q}; fi")
+            def rollback():  # only the files this install replaced
+                r.root("tls-rollback", ts, *written)
                 if restart:
-                    r.run(restart, timeout=180)
-            for k, text in parts.items():
-                if not text:
-                    continue
-                q = shlex.quote(f[k])
-                r.check(f"umask 077; mkdir -p \"$(dirname {q})\"; [ -f {q} ] && cp -p {q} {q}.adac-{ts}; base64 -d > {q}.new && "
-                        f"chmod {'600' if k == 'keyfile' else '644'} {q}.new && mv -f {q}.new {q}", base64.b64encode(text.encode()))
+                    r.root("restart-samba", timeout=180)
+            for k in written:
+                r.root_check("tls-install", k, ts, stdin=base64.b64encode(parts[k].encode()))
             steps.append(f"Installed the certificate (old files kept as *.adac-{ts})")
             if not restart:
                 audit(s, "pki.install_dc", dc["name"], True, {"cert": c["subject"], "restarted": False})
                 return {"ok": True, "restarted": False, "steps": steps + ["This DC doesn't run Samba through systemd: restart Samba yourself to use it"]}
-            res = r.run(restart, timeout=180)
+            res = r.root("restart-samba", timeout=180)
             served = ""
             for _ in range(20):
                 time.sleep(2)

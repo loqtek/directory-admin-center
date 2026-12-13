@@ -158,6 +158,14 @@ def _need_ssh(rec, what):
         raise HTTPException(409, f"Needs SSH to {rec['host']} ({what}). Add it in Settings > Domain controllers.")
 
 
+def _need_root(rec, what):
+    """Jobs that install software or change system files can't run through the limited helper."""
+    from ..remote import privilege_of
+    if privilege_of(rec.get("ssh") or {}) == "helper":
+        raise HTTPException(403, f"{what} needs full root on {rec['name']}: its SSH account only has the limited helper. "
+                                 "Use root or an account with full sudo for this (Settings > Domain controllers), then switch back.")
+
+
 def _install_pull(r: Remote):
     """(Re)install the pull script and make its next run re-apply the permissions. Replaced with mv, since
     the timer may be running the old one right now."""
@@ -173,12 +181,7 @@ def _is_current(r: Remote) -> bool:
 def _read_status(rec: dict) -> dict:
     out = {"installed": False}
     with Remote(rec) as r:
-        res = r.run(f"cat {CONF} 2>/dev/null; echo '@@'; cat {STATE}/status 2>/dev/null; echo '@@'; "
-                    f"cat {STATE}/last_ok 2>/dev/null; echo '@@'; tail -n 25 {STATE}/last.log 2>/dev/null; echo '@@'; "
-                    "if [ -f /etc/systemd/system/adac-sysvol-pull.timer ]; then echo systemd; "
-                    "elif [ -f /etc/cron.d/adac-sysvol-pull ]; then echo cron; fi; echo '@@'; date -u +%s; echo '@@'; "
-                    f"grep -qF {shlex.quote(PULL_VERSION)} {PULL} 2>/dev/null && echo current; "
-                    f"[ -e {STATE}/need_reset ] && echo need_reset; true")
+        res = r.root("sysvol-status", PULL_VERSION)  # its state files are root's
     parts = (res["stdout"] or "").split("@@")
     parts += [""] * (7 - len(parts))
     conf = dict(l.split("=", 1) for l in parts[0].strip().splitlines() if "=" in l)
@@ -288,6 +291,8 @@ def enable_on(ad: AD, host: str, interval: int = DEFAULT_INTERVAL, step=None) ->
     rec = _dc_record_for(host, ad.dc)
     _need_ssh(rec, "the DC that pulls")
     _need_ssh(pdc_rec, "the PDC emulator, to allow the DC's key")
+    _need_root(rec, "Setting up SYSVOL replication")
+    _need_root(pdc_rec, "Setting up SYSVOL replication (on the PDC emulator)")
     comment = _key_comment(rec)
     try:
         # 1. the DC: tools, its own key
@@ -382,6 +387,7 @@ def fs_check(host: str, ad: AD = Depends(ad_dep)):
     from .. import fscheck
     rec = _dc_record_for(host, ad.dc)
     _need_ssh(rec, "to check its file system")
+    _need_root(rec, "Checking its disk for Samba's ACLs")
     try:
         with Remote(rec) as r:
             return {"host": host, **fscheck.check(r)}
@@ -427,6 +433,7 @@ def disable_on(ad: AD, host: str, withdraw_only: bool = False) -> dict:
     try:
         if not withdraw_only:
             _need_ssh(rec, "to remove the job")
+            _need_root(rec, "Removing SYSVOL replication")
             with Remote(rec) as r:
                 r.run("systemctl disable --now adac-sysvol-pull.timer >/dev/null 2>&1; "
                       "rm -f /etc/systemd/system/adac-sysvol-pull.timer /etc/systemd/system/adac-sysvol-pull.service "
@@ -434,7 +441,8 @@ def disable_on(ad: AD, host: str, withdraw_only: bool = False) -> dict:
                       f"rm -rf {STATE}")
         try:  # withdraw the DC's key from the PDC (best effort)
             pdc_host, pdc_rec, _ = _pdc(ad)
-            if pdc_rec.get("id") and (pdc_rec.get("ssh") or {}).get("enabled"):
+            from ..remote import privilege_of
+            if pdc_rec.get("id") and (pdc_rec.get("ssh") or {}).get("enabled") and privilege_of(pdc_rec["ssh"]) != "helper":
                 with Remote(pdc_rec) as p:
                     p.run("f=/root/.ssh/authorized_keys; [ -f $f ] || exit 0; "
                           f"grep -v {shlex.quote(' ' + comment)}'$' $f > $f.adac.tmp; cat $f.adac.tmp > $f; rm -f $f.adac.tmp")
@@ -461,9 +469,9 @@ def run_now(body: HostIn, ad: AD = Depends(ad_dep)):
         with Remote(rec) as r:
             if r.run(f"[ -x {PULL} ]")["code"] != 0:
                 raise HTTPException(409, f"SYSVOL replication isn't set up on {body.host}")
-            if not _is_current(r):
+            if not _is_current(r) and r.privilege != "helper":  # an older job is updated in passing (needs full root)
                 _install_pull(r)
-            if r.run(f"LOCK_WAIT=300 {PULL}", timeout=900)["code"] == 75:
+            if r.root("sysvol-pull", timeout=900)["code"] == 75:
                 raise HTTPException(409, f"A replication run is still busy on {body.host}; try again in a few minutes")
         info = _read_status(rec)
     except RemoteError as e:
@@ -485,6 +493,7 @@ def _test(ad: AD, host: str) -> dict:
         raise HTTPException(404, f"{host} is not a DC of this domain")
     rec = _dc_record_for(host, ad.dc)
     _need_ssh(rec, "to test it")
+    _need_root(rec, "Testing SYSVOL replication")
     is_pdc = host.lower() == pdc_host.lower()
     checks, fs = [], None
 

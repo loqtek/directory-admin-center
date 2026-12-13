@@ -240,6 +240,16 @@ def dc_ssh_test(body: dict, request: Request):
     return sshdiag.diagnose(sshdiag.with_stored_secrets(body))
 
 
+@router.get("/dcs/helper-script")
+def helper_script(request: Request, user: str = "adac"):
+    """The script that sets up a least-privileged SSH account on a Samba DC (run once there as root)."""
+    from ..privhelper import setup_script
+    _admin(request)
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
+        raise HTTPException(400, "A Linux user name: lower case letters, digits, - and _")
+    return {"user": user, "script": setup_script(user)}
+
+
 # ------------------------------------------------------------------ sign-in page
 PICKER_MODES = ("options", "always", "hidden")
 

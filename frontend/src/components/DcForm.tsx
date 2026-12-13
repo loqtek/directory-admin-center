@@ -1,6 +1,8 @@
 import React from 'react';
 import { Checkbox, Field, Radio, RadioGroup, Switch, Textarea, Text, tokens } from '@fluentui/react-components';
-import { TextField } from './common.tsx';
+import { Section, TextField } from './common.tsx';
+import { HelperSetup, SambaNeeds, WindowsNeeds, privilegeOf } from './SshAccess.tsx';
+import type { Privilege } from './SshAccess.tsx';
 import type { DcConfig, SshConfig } from '../types.ts';
 
 /** A DC entry being edited: a new one has no id yet, and saved secrets come back empty. */
@@ -120,7 +122,13 @@ export default function DcForm({ value, onChange, showSsh = true }: { value: DcD
                 </>
               )}
               {v.type === 'samba' && (
-                <Checkbox label="Use sudo (requires NOPASSWD sudo for this user)" checked={!!ssh.sudo} onChange={(_, d) => setSsh('sudo', !!d.checked)} />
+                <Field label="How the console gets root on this DC">
+                  <RadioGroup value={privilegeOf(ssh)} onChange={(_, d) => onChange({ ...v, ssh: { ...ssh, privilege: d.value as Privilege, sudo: d.value === 'sudo' } })}>
+                    <Radio value="root" label="Signs in as root" />
+                    <Radio value="sudo" label="Full sudo (requires NOPASSWD sudo for this user)" />
+                    <Radio value="helper" label="Limited helper: an ordinary user that may only run the console's helper as root (least privilege)" />
+                  </RadioGroup>
+                </Field>
               )}
               <div style={grid}>
                 {v.type === 'samba' && <TextField label="smb.conf path" value={ssh.smb_conf_path} onChange={(x) => setSsh('smb_conf_path', x)} />}
@@ -131,6 +139,14 @@ export default function DcForm({ value, onChange, showSsh = true }: { value: DcD
                 <Textarea rows={3} value={(ssh.extra_files || []).join('\n')} onChange={(e) => setSsh('extra_files', e.target.value.split('\n'))} style={{ fontFamily: 'monospace' }} />
               </Field>
               {ssh.host_key && <Text size={200}>Pinned host key: <code>{ssh.host_key.slice(0, 60)}…</code></Text>}
+              <Section title="What this SSH account needs">
+                {v.type === 'windows' ? <WindowsNeeds /> : (
+                  <>
+                    <SambaNeeds privilege={privilegeOf(ssh)} />
+                    {privilegeOf(ssh) === 'helper' && <HelperSetup username={ssh.username} />}
+                  </>
+                )}
+              </Section>
             </>
           )}
         </>

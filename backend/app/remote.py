@@ -89,13 +89,65 @@ class Remote:
             self.close()
             raise RemoteError(f"SSH host key mismatch for {kw['hostname']} ({fingerprint(line)})", 409)
 
+    # ---------------------------------------------------------------- privileges
+    @property
+    def privilege(self) -> str:
+        """How this account gets root: 'root' (signs in as root), 'sudo' (full passwordless sudo) or 'helper'
+        (only the limited adac-helper may run as root)."""
+        return privilege_of(self.ssh_cfg)
+
+    def require_root(self, what: str):
+        """Refuse a root-only job on an account that only has the limited helper."""
+        if not self.windows and self.privilege == "helper":
+            raise RemoteError(f"{what} needs full root on {self.dc['name']}. Its SSH account ({self.ssh_cfg.get('username')}) "
+                              "only has the limited helper. Use root or an account with full sudo for this job "
+                              "(Settings > Domain controllers), then switch back.", 403)
+
+    def _helper_argv(self, action: str, *args: str) -> str:
+        from .privhelper import HELPER_PATH, HELPER_SCRIPT
+        argv = " ".join(shlex.quote(str(a)) for a in (action, *args))
+        if self.privilege == "helper":
+            if not getattr(self, "_helper_ok", False):
+                self._check_helper()
+            return f"sudo -n {HELPER_PATH} {argv}"
+        cmd = f"sh -c {shlex.quote(HELPER_SCRIPT)} adac-helper {argv}"
+        return "sudo -n sh -c " + shlex.quote(cmd) if self.privilege == "sudo" else cmd
+
+    def _check_helper(self):
+        from .privhelper import HELPER_PATH, HELPER_VERSION
+        r = self.run(f"sudo -n {HELPER_PATH} version", sudo=False, timeout=30)
+        v = (r["stdout"] or "").strip()
+        if r["code"] != 0 or not v.isdigit():
+            raise RemoteError(f"The limited helper isn't set up on {self.dc['name']}, or {self.ssh_cfg.get('username')} may not run it with sudo. "
+                              "Run the setup script from Settings > Domain controllers > Least-privilege setup on the DC as root. "
+                              f"({(r['stderr'] or r['stdout']).strip()[:200]})", 409)
+        if int(v) < HELPER_VERSION:
+            raise RemoteError(f"The helper on {self.dc['name']} is version {v}; this console needs version {HELPER_VERSION}. "
+                              "Run the setup script from Settings > Domain controllers again on the DC as root.", 409)
+        self._helper_ok = True
+
+    def root(self, action: str, *args: str, stdin: bytes | str | None = None, timeout: int = 300, on_output=None):
+        """Run one privileged step (see privhelper.py) the way this account allows."""
+        return self.run(self._helper_argv(action, *args), stdin, timeout, sudo=False, on_output=on_output)
+
+    def root_check(self, action: str, *args: str, stdin=None, timeout: int = 300):
+        r = self.root(action, *args, stdin=stdin, timeout=timeout)
+        if r["code"] != 0:
+            raise RemoteError((r["stderr"] or r["stdout"]).strip()[-2000:] or f"exit code {r['code']}")
+        return r
+
+    def tail_command(self, source: str) -> str:
+        """The command that follows one of the DC logs (for a pty session that ends when we hang up)."""
+        return self._helper_argv("tail", source)
+
     # ---------------------------------------------------------------- exec
     def run(self, command: str, stdin: bytes | str | None = None, timeout: int = 120, sudo: bool | None = None,
             on_output=None):
-        """Run a command. on_output(text) is called with stdout/stderr as it arrives (for live logs)."""
+        """Run a command. on_output(text) is called with stdout/stderr as it arrives (for live logs).
+        With full sudo every command runs as root; with the limited helper, plain commands run as the user."""
         if isinstance(stdin, str):
             stdin = stdin.encode()
-        if not self.windows and (self.ssh_cfg.get("sudo") if sudo is None else sudo):
+        if not self.windows and (self.privilege == "sudo" if sudo is None else sudo):
             command = "sudo -n sh -c " + shlex.quote(command)
         t0 = time.time()
         chan = self.client.get_transport().open_session(timeout=10)
@@ -186,6 +238,20 @@ class Remote:
         cmd += f"base64 -d > /tmp/.dac_upload.$$ && cat /tmp/.dac_upload.$$ > {q}; rc=$?; rm -f /tmp/.dac_upload.$$; exit $rc"
         self.check(cmd, payload)
 
+    def write_config(self, path: str, data: bytes):
+        """Replace a DC config file (smb.conf, krb5.conf, hosts, resolv.conf), keeping a timestamped backup.
+        A limited-helper account may only write those files, and no new smb.conf settings that hand out root."""
+        if not self.windows and self.privilege == "helper":
+            self.root_check("write-config", path, stdin=data)
+        else:
+            self.write_file(path, data, backup=True)
+
+    def restore_config(self, path: str, backup: str):
+        if not self.windows and self.privilege == "helper":
+            self.root_check("restore-config", path, backup)
+        else:
+            self.write_file(path, self.read_file(backup), backup=True)
+
     def list_dir(self, path: str):
         if self.windows:
             r = self.ps_check(f"Get-ChildItem -Force -LiteralPath {_ps_quote(path)} | ForEach-Object "
@@ -215,6 +281,14 @@ class Remote:
 
     def __exit__(self, *a):
         self.close()
+
+
+def privilege_of(ssh_cfg: dict) -> str:
+    """'root', 'sudo' or 'helper' for an SSH config. Older configs only have the 'Use sudo' checkbox."""
+    p = ssh_cfg.get("privilege")
+    if p in ("root", "sudo", "helper"):
+        return p
+    return "sudo" if ssh_cfg.get("sudo") else "root"
 
 
 def _ps_quote(s: str) -> str:

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Button, Checkbox, Radio, RadioGroup, Text, tokens } from '@fluentui/react-components';
 import { CopyRegular } from '@fluentui/react-icons';
 import { api } from '../api.ts';
-import { ErrorBar, Info, ObjectPicker, OuPicker, SelectField, SimpleDialog, TextField, invalidateOuCache, useUi } from './common.tsx';
+import { ErrorBar, Info, ObjectPicker, OuPicker, SelectField, SimpleDialog, TextField, invalidateOuCache, useUi, useUpnSuffixes } from './common.tsx';
 import { copyText, dnName } from '../util.ts';
 
 /** Props shared by the create/reset dialogs. onDone gets the server's reply. */
@@ -104,6 +104,11 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ dn: string; password?: string; warnings?: string[] } | null>(null);
+  // With extra sign-in suffixes, the UPN is picked as name + suffix; otherwise it's one free-text field as before.
+  const suffixes = useUpnSuffixes();
+  const pickSuffix = !!suffixes?.suffixes.length;
+  const [upnName, setUpnName] = useState('');
+  const [upnSuffix, setUpnSuffix] = useState('');
   const set = <K extends keyof NewUser>(k: K, v: NewUser[K]) => setU((p) => {
     const n = { ...p, [k]: v };
     if (k === 'givenName' || k === 'sn') {
@@ -112,11 +117,13 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
     }
     return n;
   });
-  const close = () => { setU(empty); setResult(null); setError(null); onClose(); };
+  const close = () => { setU(empty); setUpnName(''); setUpnSuffix(''); setResult(null); setError(null); onClose(); };
   const submit = async () => {
     setBusy(true); setError(null);
     try {
-      const body = { ...u, attributes: Object.fromEntries(Object.entries(u.attributes).filter(([, v]) => v)) };
+      const name = upnName.trim() || u.sAMAccountName;
+      const upn = pickSuffix ? (name ? `${name}@${upnSuffix || suffixes?.domain}` : '') : u.userPrincipalName;
+      const body = { ...u, userPrincipalName: upn, attributes: Object.fromEntries(Object.entries(u.attributes).filter(([, v]) => v)) };
       const r = await api.post('/api/users', body);
       setResult(r); onDone?.(r);
     } catch (e) { setError(e); } finally { setBusy(false); }
@@ -140,7 +147,14 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
             <TextField label="Display name" value={u.displayName} onChange={(v) => set('displayName', v)} />
             <TextField label="Initials" value={u.initials} onChange={(v) => set('initials', v)} />
             <TextField label="Username (sAMAccountName)" required value={u.sAMAccountName} onChange={(v) => set('sAMAccountName', v)} hint="Max 20 characters" />
-            <TextField label="User principal name" value={u.userPrincipalName} onChange={(v) => set('userPrincipalName', v)} placeholder={u.sAMAccountName ? `${u.sAMAccountName}@<domain>` : ''} />
+            {pickSuffix && suffixes ? (
+              <>
+                <TextField label="Sign-in name" value={upnName} onChange={setUpnName} placeholder={u.sAMAccountName || 'Same as the username'} />
+                <SelectField label="Sign-in suffix" value={upnSuffix || suffixes.domain} onChange={setUpnSuffix} options={suffixes.all.map((s) => ({ value: s, label: `@${s}` }))} />
+              </>
+            ) : (
+              <TextField label="User principal name" value={u.userPrincipalName} onChange={(v) => set('userPrincipalName', v)} placeholder={u.sAMAccountName ? `${u.sAMAccountName}@<domain>` : ''} />
+            )}
             <TextField label="Email" value={u.attributes.mail} onChange={(v) => setU({ ...u, attributes: { ...u.attributes, mail: v } })} />
             <TextField label="Job title" value={u.attributes.title} onChange={(v) => setU({ ...u, attributes: { ...u.attributes, title: v } })} />
             <TextField label="Department" value={u.attributes.department} onChange={(v) => setU({ ...u, attributes: { ...u.attributes, department: v } })} />
