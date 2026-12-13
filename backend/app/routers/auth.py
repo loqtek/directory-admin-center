@@ -30,18 +30,33 @@ def ensure_first_admin():
     log.warning("=" * 70)
 
 
-def _check_rate(ip: str):
+WINDOW = 300
+PER_ACCOUNT = 8    # failures per user name in the window
+PER_ADDRESS = 40   # failures per client address. Higher: behind Docker's port forwarding or a proxy, everyone can share one address
+
+
+def _keys(ip: str, username: str = ""):
+    u = (username or "").strip().lower().split("\\")[-1]
+    return [("ip", ip, PER_ADDRESS)] + ([("user", u, PER_ACCOUNT)] if u else [])
+
+
+def _check_rate(ip: str, username: str = ""):
     now = time.time()
     with _fail_lock:
-        fails = [t for t in _failures.get(ip, []) if now - t < 300]
-        _failures[ip] = fails
-        if len(fails) >= 8:
-            raise HTTPException(429, "Too many failed sign-in attempts. Try again in a few minutes.")
+        if len(_failures) > 5000:  # forget stale entries
+            for k in [k for k, v in _failures.items() if not v or now - v[-1] > WINDOW]:
+                _failures.pop(k, None)
+        for kind, key, limit in _keys(ip, username):
+            fails = [t for t in _failures.get((kind, key), []) if now - t < WINDOW]
+            _failures[(kind, key)] = fails
+            if len(fails) >= limit:
+                raise HTTPException(429, "Too many failed sign-in attempts. Try again in a few minutes.")
 
 
-def _record_fail(ip: str):
+def _record_fail(ip: str, username: str = ""):
     with _fail_lock:
-        _failures.setdefault(ip, []).append(time.time())
+        for kind, key, _limit in _keys(ip, username):
+            _failures.setdefault((kind, key), []).append(time.time())
 
 
 class LoginIn(BaseModel):
@@ -95,14 +110,22 @@ def _allowed_admin_sids(ad: AD):
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response):
     ip = request.client.host if request.client else "?"
-    _check_rate(ip)
+    who = body.username.split("@")[0]
+    _check_rate(ip, who)
     if body.kind == "local":
         rows = db.query("SELECT * FROM local_users WHERE username=?", (body.username.strip().lower(),))
-        if not rows or rows[0]["disabled"] or not crypto.verify_password(body.password, rows[0]["password_hash"]):
-            _record_fail(ip)
-            db.audit(body.username, "local", "", "auth.login", body.username, False, {"ip": ip})
+        if rows:
+            good = crypto.verify_password(body.password, rows[0]["password_hash"])
+        else:
+            crypto.burn_password_check(body.password)
+            good = False
+        if not good or rows[0]["disabled"]:
+            _record_fail(ip, who)
+            db.audit(body.username[:200], "local", "", "auth.login", body.username[:200], False, {"ip": ip})
             raise HTTPException(401, "Invalid username or password")
         u = rows[0]
+        if crypto.needs_rehash(u["password_hash"]):
+            db.execute("UPDATE local_users SET password_hash=? WHERE username=?", (crypto.hash_password(body.password), u["username"]))
         dc = dcstore.get_dc(body.dc_id) if body.dc_id else sessions.service_account_dc()
         s = sessions.create(kind="local", username=u["username"], display_name=u["display_name"] or u["username"],
                             role=u["role"], dc_id=dc["id"] if dc else 0, must_change=bool(u["must_change"]))
@@ -136,7 +159,7 @@ def login(body: LoginIn, request: Request, response: Response):
                 break
     if conn is None:
         if last and last.status == 401:
-            _record_fail(ip)
+            _record_fail(ip, who)
         db.audit(body.username, "ad", primary.get("name"), "auth.login", body.username, False,
                  {"ip": ip, "error": last.message if last else ""})
         raise HTTPException(last.status if last else 503, last.message if last else "Sign-in failed")
@@ -156,7 +179,7 @@ def login(body: LoginIn, request: Request, response: Response):
         sids = set(tg["attributes"].get("tokenGroups", []))
         allowed = _allowed_admin_sids(ad)
         if not sids & allowed:
-            _record_fail(ip)
+            _record_fail(ip, who)
             db.audit(bind, "ad", dc["name"], "auth.login", bind, False, {"ip": ip, "error": "not an admin"})
             raise HTTPException(403, "Access denied: you must be a member of Domain Admins (or an allowed admin group)")
         try:  # keep the domain's extra sign-in suffixes current, for routing user@suffix at the next sign-in
@@ -187,10 +210,10 @@ def change_password(body: PasswordIn, request: Request):
     if s.kind != "local":
         raise HTTPException(400, "Only local accounts have a password here")
     ip = request.client.host if request.client else "?"
-    _check_rate(ip)
+    _check_rate(ip, s.username)
     rows = db.query("SELECT * FROM local_users WHERE username=?", (s.username,))
     if not rows or rows[0]["disabled"] or not crypto.verify_password(body.current, rows[0]["password_hash"]):
-        _record_fail(ip)
+        _record_fail(ip, s.username)
         raise HTTPException(400, "The current password is wrong")
     if len(body.new) < MIN_PASSWORD:
         raise HTTPException(400, f"Use at least {MIN_PASSWORD} characters")

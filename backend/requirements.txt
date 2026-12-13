@@ -1,7 +1,7 @@
-fastapi==0.115.6
-uvicorn[standard]==0.32.1
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
 ldap3==2.9.1
-paramiko==3.5.0
-cryptography==44.0.0
-smbprotocol==1.15.0
-PyJWT==2.10.1
+paramiko==5.1.0
+cryptography==51.0.1
+smbprotocol==1.17.0
+PyJWT==2.15.1

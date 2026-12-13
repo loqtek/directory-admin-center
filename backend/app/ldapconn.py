@@ -1,5 +1,6 @@
 """LDAP connections to domain controllers and a thin, safe wrapper around ldap3."""
 import logging
+import re
 import ssl
 import tempfile
 import threading
@@ -29,6 +30,25 @@ ROOTDSE_ATTRS = [
     "isGlobalCatalogReady", "ldapServiceName", "namingContexts", "supportedLDAPVersion",
     "supportedSASLMechanisms",
 ]
+
+
+# Attributes holding secrets (LAPS and BitLocker recovery data, password hashes). Domain-account sessions read them
+# with their own rights; local and SSO users go through the service account, so they only get them with laps.read.
+SECRET_ATTRS = {a.lower() for a in (
+    "ms-Mcs-AdmPwd", "msLAPS-Password", "msLAPS-EncryptedPassword", "msLAPS-EncryptedPasswordHistory",
+    "msLAPS-EncryptedDSRMPassword", "msLAPS-EncryptedDSRMPasswordHistory", "msFVE-RecoveryPassword",
+    "msFVE-KeyPackage", "unicodePwd", "dBCSPwd", "supplementalCredentials", "ntPwdHistory", "lmPwdHistory",
+    "msDS-ManagedPassword", "userPassword", "currentValue", "priorValue", "initialAuthIncoming", "initialAuthOutgoing",
+    "trustAuthIncoming", "trustAuthOutgoing")}
+_ATTR_IN_FILTER = re.compile(r"\(\s*!?\s*([A-Za-z0-9.;-]+?)\s*(?::[^=()]*)?[~<>]?=")
+
+
+def _attr_name(a: str) -> str:
+    return a.split(";", 1)[0].strip().lower()
+
+
+def _is_oid(a: str) -> bool:
+    return bool(re.fullmatch(r"\d+(\.\d+)+", _attr_name(a)))
 
 
 class LdapError(Exception):
@@ -160,7 +180,33 @@ class AD:
         self.dc = dc
         self.actor = actor
         self.actor_type = actor_type
+        self.session = None
         self.info = self._load_info()
+
+    # ----------------------------------------------------------- secrets
+    def _hide_secrets(self) -> bool:
+        s = self.session
+        if s is None or getattr(s, "kind", "") in ("ad", "system"):
+            return False
+        from . import permissions  # late: permissions imports sessions, which imports this module
+        return "laps.read" not in permissions.perms_for(s)
+
+    def _check_request(self, filt, attrs):
+        if not self._hide_secrets():
+            return False
+        names = [_attr_name(m) for m in _ATTR_IN_FILTER.findall(filt or "")] + [_attr_name(a) for a in attrs or []]
+        if any(n in SECRET_ATTRS for n in names):
+            raise LdapError("Reading passwords and recovery keys needs the 'Read LAPS passwords' permission", status=403)
+        if any(_is_oid(n) for n in names):
+            raise LdapError("Name attributes by their LDAP name, not by OID", status=403)
+        return True
+
+    @staticmethod
+    def _strip(entry):
+        a = entry.get("attributes") or {}
+        for k in [k for k in a if _attr_name(k) in SECRET_ATTRS or _is_oid(k)]:
+            a.pop(k, None)
+        return entry
 
     # ----------------------------------------------------------- info
     def _load_info(self):
@@ -209,6 +255,7 @@ class AD:
     def search(self, base, filt="(objectClass=*)", attrs=None, scope="sub", limit=5000, controls=None,
                page_size=500):
         attrs = attrs or ["*"]
+        hide = self._check_request(filt, attrs)
         results = []
         cookie = None
         while True:
@@ -223,7 +270,7 @@ class AD:
                 _raise(self.conn, "Search failed")
             for e in self.conn.response or []:
                 if e.get("type") == "searchResEntry":
-                    results.append(_decode_entry(e))
+                    results.append(self._strip(_decode_entry(e)) if hide else _decode_entry(e))
             if len(results) >= limit:
                 return results[:limit]
             try:
@@ -234,6 +281,7 @@ class AD:
                 return results
 
     def get(self, dn, attrs=None, controls=None):
+        hide = self._check_request("", attrs)
         try:
             ok = self.conn.search(dn, "(objectClass=*)", BASE, attributes=attrs or ["*"], controls=controls)
         except LDAPException as e:
@@ -244,7 +292,7 @@ class AD:
             _raise(self.conn, "Read failed")
         for e in self.conn.response or []:
             if e.get("type") == "searchResEntry":
-                return _decode_entry(e)
+                return self._strip(_decode_entry(e)) if hide else _decode_entry(e)
         return None
 
     def get_sd(self, dn, flags=0x07):

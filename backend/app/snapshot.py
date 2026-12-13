@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import time
+import zlib
 
 from ldap3 import MODIFY_DELETE, MODIFY_REPLACE
 from ldap3.protocol.microsoft import security_descriptor_control
@@ -331,10 +332,23 @@ def export_bytes(sid: str) -> bytes:
         return crypto._rest().decrypt(f.read())  # plain .json.gz
 
 
+MAX_IMPORT = 1 << 30  # 1 GiB unpacked: far above a real domain's snapshot, and stops a small "zip bomb" file
+
+
+def _gunzip(data: bytes) -> bytes:
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = d.decompress(data, MAX_IMPORT + 1)
+    if len(out) > MAX_IMPORT or d.unconsumed_tail:
+        raise ValueError("it unpacks to more than 1 GiB")
+    return out
+
+
 def import_bytes(data: bytes) -> dict:
     try:
-        snap = json.loads(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data)
-    except (OSError, ValueError) as e:
+        snap = json.loads(_gunzip(data) if data[:2] == b"\x1f\x8b" else data)
+        if not isinstance(snap, dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError, zlib.error) as e:
         raise ValueError(f"Not a snapshot file: {e}")
     if snap.get("format") != FORMAT:
         raise ValueError("Not a Directory Admin Center snapshot (unknown format)")

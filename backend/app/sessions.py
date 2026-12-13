@@ -82,7 +82,7 @@ def get(request: Request) -> Session:
         destroy(sid or "")
         raise HTTPException(401, "Session expired")
     if request.method not in ("GET", "HEAD", "OPTIONS"):
-        if request.headers.get("x-csrf-token") != s.csrf:
+        if not secrets.compare_digest(request.headers.get("x-csrf-token", "").encode(), s.csrf.encode()):
             raise HTTPException(403, "CSRF token missing or invalid")
     if s.must_change and request.url.path not in ("/api/auth/me", "/api/auth/password"):
         raise HTTPException(403, "Set a new password first")
@@ -148,7 +148,9 @@ def open_ad(s: Session) -> AD:
             conn = connect(dc, user, pw)
             if dc["id"] != s.dc_id:
                 s.dc_id = dc["id"]  # failover: stick to the DC that answered
-            return AD(conn, dc, actor=s.actor, actor_type=s.kind)
+            ad = AD(conn, dc, actor=s.actor, actor_type=s.kind)
+            ad.session = s
+            return ad
         except DCUnreachable as e:
             last_err = e
             continue

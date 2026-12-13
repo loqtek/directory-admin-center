@@ -10,6 +10,7 @@ key for the admin to confirm; /start re-checks and runs the setup as a backgroun
 progress is polled from /jobs/{id}.
 """
 import datetime as dt
+import ipaddress
 import re
 import secrets
 import shlex
@@ -25,6 +26,14 @@ from .. import adutil, crypto, db, dcstore
 from ..ldapconn import AD
 from ..remote import Remote, RemoteError, fingerprint, samba_tool_cmd
 from ..sessions import ad_dep, audit, open_ad, service_account
+
+
+def _is_ip(s: str) -> bool:
+    try:
+        ipaddress.ip_address(s)
+        return True
+    except ValueError:
+        return False
 
 router = APIRouter(prefix="/api/replication/new-dc", tags=["new-dc"])
 
@@ -526,6 +535,8 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                 # through the domain's own DNS now: does the join DC's name lead to where it answers?
                 got = (r.run(f"getent hosts {shlex.quote(via)} | awk '{{print $1; exit}}'")["stdout"] or "").strip()
                 s.say(f"The domain's DNS resolves {via} to {got or 'nothing'} (it answers at {via_ip})")
+                if got and not _is_ip(got):
+                    got = ""
                 if got != via_ip:
                     ok389 = got and r.run(f"timeout 4 bash -c 'exec 3<>/dev/tcp/{got}/389' 2>/dev/null")["code"] == 0
                     if not ok389:
@@ -554,6 +565,8 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
             # 4. kerberos, dns, start
             with _Step(job, "start") as s:
                 s.run(r, "cp /var/lib/samba/private/krb5.conf /etc/krb5.conf && echo 'krb5.conf: realm settings from the domain'")
+                if not _is_ip(via_ip) or not re.fullmatch(r"[A-Za-z0-9.-]+", domain):
+                    raise RemoteError(f"Unexpected domain name or address ({domain}, {via_ip})")
                 s.run(r, f"printf 'search {domain}\\nnameserver 127.0.0.1\\nnameserver {via_ip}\\n' > /etc/resolv.conf && cat /etc/resolv.conf")
                 if f.get("systemd"):
                     res = s.run(r, "systemctl unmask samba-ad-dc >/dev/null 2>&1; systemctl enable samba-ad-dc && systemctl restart samba-ad-dc",

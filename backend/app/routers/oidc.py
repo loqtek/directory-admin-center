@@ -58,6 +58,12 @@ def _ssl_ctx(cfg):
 
 
 def _http_json(url, cfg, data=None, headers=None):
+    # Only web addresses (urllib would also open file:// and ftp://), and the secret and tokens only over TLS
+    u = urllib.parse.urlsplit(url or "")
+    if u.scheme not in ("https", "http") or not u.hostname:
+        raise HTTPException(400, f"{url} isn't a web address")
+    if u.scheme == "http" and u.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise HTTPException(400, f"{url} uses plain http. Use https, so the client secret and tokens are encrypted.")
     req = urllib.request.Request(url, data=data, headers={"Accept": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=15, context=_ssl_ctx(cfg)) as r:
@@ -213,17 +219,23 @@ def oidc_callback(request: Request, code: str = "", state: str = "", error: str 
     # The provider redirected here cross-site, so a SameSite=Strict cookie wouldn't be sent on a further
     # redirect. Land on a tiny page that navigates to the app from our own origin instead.
     resp = HTMLResponse("<!doctype html><meta charset=utf-8><title>Signing in…</title>"
-                        "<script>location.replace('/')</script><noscript><a href='/'>Continue</a></noscript>")
+                        "<script>location.replace('/')</script><noscript><a href='/'>Continue</a></noscript>",
+                        headers={"Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'none'"})
     resp.set_cookie(sessions.COOKIE, s.id, httponly=True, secure=True, samesite="strict",
                     max_age=config.SESSION_MAX_HOURS * 3600, path="/")
     resp.delete_cookie(FLOW_COOKIE, path="/api/auth/oidc")
     return resp
 
 
+ASYMMETRIC_ALGS = {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
+
+
 def _validate_id_token(cfg, doc, token: str, nonce: str) -> dict:
     header = jwt.get_unverified_header(token)
     alg = header.get("alg", "RS256")
-    if alg == "HS256":
+    if alg not in ASYMMETRIC_ALGS and not (alg in ("HS256", "HS384", "HS512") and cfg["client_secret"]):
+        raise jwt.InvalidTokenError(f"signing algorithm {alg} isn't accepted")
+    if alg.startswith("HS"):
         key = cfg["client_secret"]
     else:
         keys = _jwks(cfg, doc)

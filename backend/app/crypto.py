@@ -72,21 +72,53 @@ def unseal(token: bytes) -> str:
 
 # ---- local (app) user password hashing: scrypt, no extra dependency ----
 
+SCRYPT_LOG_N = 16  # 64 MiB per hash; older hashes ("scrypt$salt$key") used 2^14 and are upgraded at the next sign-in
+
+
+def _scrypt(password: str, salt: bytes, log_n: int) -> bytes:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2 ** log_n, r=8, p=1, dklen=32, maxmem=256 * 1024 * 1024)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    dk = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
-    return "scrypt$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(dk).decode()
+    dk = _scrypt(password, salt, SCRYPT_LOG_N)
+    return f"scrypt${SCRYPT_LOG_N}$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(dk).decode()
+
+
+def _parts(stored: str):
+    parts = (stored or "").split("$")
+    if len(parts) == 3:
+        return 14, parts[1], parts[2]
+    return int(parts[1]), parts[2], parts[3]
 
 
 def verify_password(password: str, stored: str) -> bool:
     try:
-        _, salt_b64, dk_b64 = stored.split("$")
-        salt = base64.b64decode(salt_b64)
-        expected = base64.b64decode(dk_b64)
-        dk = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
-        return hmac.compare_digest(dk, expected)
+        log_n, salt_b64, dk_b64 = _parts(stored)
+        if not 10 <= log_n <= 20:
+            return False
+        dk = _scrypt(password, base64.b64decode(salt_b64), log_n)
+        return hmac.compare_digest(dk, base64.b64decode(dk_b64))
     except Exception:
         return False
+
+
+def needs_rehash(stored: str) -> bool:
+    try:
+        return _parts(stored)[0] < SCRYPT_LOG_N
+    except Exception:
+        return True
+
+
+_dummy = None
+
+
+def burn_password_check(password: str):
+    """Spend the same time as a real check, so a wrong user name answers no faster than a wrong password."""
+    global _dummy
+    if _dummy is None:
+        _dummy = hash_password(secrets.token_urlsafe(16))
+    verify_password(password, _dummy)
 
 
 def generate_password(length: int = 16) -> str:

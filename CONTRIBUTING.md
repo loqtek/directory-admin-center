@@ -26,7 +26,7 @@ cd frontend; npm install; $env:API_TARGET="https://localhost:8443"; npx vite
 
 The frontend is TypeScript in strict mode. Run `npm run typecheck` before you commit. Shared shapes (the signed-in user, DCs, directory entries, certificates) are in `frontend/src/types.ts`; give each API response a small interface where the page uses it, rather than `any`.
 
-The backend is FastAPI in `backend/app` (API docs at `/api/docs`). Rebuild the image to test backend changes:
+The backend is FastAPI in `backend/app` (API docs at `/api/docs` when the container has `API_DOCS=1`). Rebuild the image to test backend changes:
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d --build adac

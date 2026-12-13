@@ -185,7 +185,7 @@ A new certificate is generated if the data volume is recreated, so you would nee
 
 ## Development
 
-- **Backend:** FastAPI, in `backend/app`. OpenAPI docs are at `/api/docs`.
+- **Backend:** FastAPI, in `backend/app`. OpenAPI docs are at `/api/docs` when the container runs with `API_DOCS=1` (off by default).
 - **Frontend:** React with Fluent UI v9, written in TypeScript (strict mode), in `frontend`. To run the dev server against a running backend:
 
 ```powershell

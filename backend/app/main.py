@@ -2,6 +2,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -15,22 +16,42 @@ from .routers import auth, custommacros, groupbulk, gppmacros, live, pkistore, s
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
 
-app = FastAPI(title="Directory Admin Center", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
+@asynccontextmanager
+async def lifespan(_app):
+    startup()
+    yield
+
+
+# The API description lists every endpoint, so it's only served when asked for (API_DOCS=1), not to anyone who can reach the console.
+_docs = os.environ.get("API_DOCS", "").strip().lower() in ("1", "true", "yes")
+app = FastAPI(title="Directory Admin Center", lifespan=lifespan, redoc_url=None,
+              docs_url="/api/docs" if _docs else None, openapi_url="/api/openapi.json" if _docs else None)
+
+
+MAX_BODY = 256 * 1024 * 1024  # request bodies; the installer upload streams to disk and has its own 1 GiB limit
 
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    size = request.headers.get("content-length", "")
+    if size.isdigit() and int(size) > MAX_BODY and request.url.path != "/api/macros/software/upload":
+        return JSONResponse({"detail": "The request is too large"}, status_code=413)
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "same-origin"
     resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     if request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
+        resp.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
     else:
+        # style-src needs 'unsafe-inline' for Fluent UI's generated styles; scripts are only our own files
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'")
+            "script-src 'self'; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; "
+            "base-uri 'self'; form-action 'self'; object-src 'none'")
     return resp
 
 
@@ -54,7 +75,6 @@ def health():
     return {"ok": True}
 
 
-@app.on_event("startup")
 def startup():
     db.conn()
     dcstore.bootstrap_from_env()
@@ -87,7 +107,7 @@ if os.path.isdir(config.STATIC_DIR):
         if path.startswith("api/"):
             raise HTTPException(404)
         f = os.path.join(config.STATIC_DIR, path)
-        if path and os.path.isfile(f) and os.path.realpath(f).startswith(os.path.realpath(config.STATIC_DIR)):
+        if path and os.path.isfile(f) and os.path.realpath(f).startswith(os.path.realpath(config.STATIC_DIR) + os.sep):
             return FileResponse(f)
         # never cached, so a browser picks up a new version right after an update (the assets it names are versioned)
         return FileResponse(os.path.join(config.STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
