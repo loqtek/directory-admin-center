@@ -182,11 +182,13 @@ A new certificate is generated if the data volume is recreated, so you would nee
 ## Development
 
 - **Backend:** FastAPI, in `backend/app`. OpenAPI docs are at `/api/docs`.
-- **Frontend:** React with Fluent UI v9, in `frontend`. To run the dev server against a running backend:
+- **Frontend:** React with Fluent UI v9, written in TypeScript (strict mode), in `frontend`. To run the dev server against a running backend:
 
 ```powershell
 cd frontend; npm install; $env:API_TARGET="https://localhost:8443"; npx vite
 ```
+
+Check the types with `npm run typecheck`. `npm run build` also type-checks, so the Docker image doesn't build with type errors.
 
 ## Contributing
 

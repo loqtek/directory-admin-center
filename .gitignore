@@ -6,6 +6,8 @@
 node_modules/
 dist/
 frontend/dist/
+frontend/tsc.out
+*.tsbuildinfo
 
 # Python
 __pycache__/

@@ -24,6 +24,8 @@ To work on the frontend with hot reload against that running backend:
 cd frontend; npm install; $env:API_TARGET="https://localhost:8443"; npx vite
 ```
 
+The frontend is TypeScript in strict mode. Run `npm run typecheck` before you commit. Shared shapes (the signed-in user, DCs, directory entries, certificates) are in `frontend/src/types.ts`; give each API response a small interface where the page uses it, rather than `any`.
+
 The backend is FastAPI in `backend/app` (API docs at `/api/docs`). Rebuild the image to test backend changes:
 
 ```powershell
@@ -45,5 +47,5 @@ docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d --build ada
 ## Pull requests
 
 - Keep each pull request to one change, and describe what it does and how you tested it.
-- CI must pass: the frontend build, the backend lint and the Docker image health check.
+- CI must pass: the frontend type check and build, the backend lint and the Docker image health check.
 - Update the README when you add or change a feature.
