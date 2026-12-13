@@ -3,6 +3,7 @@ import {
   Button, Card, Dropdown, Field, Input, Link, Option, Radio, RadioGroup, Spinner, Text, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { api } from '../api.ts';
+import type { CardProps } from '@fluentui/react-components';
 import { ErrorBar, Info } from '../components/common.tsx';
 import type { Me } from '../types.ts';
 
@@ -34,6 +35,9 @@ interface PublicInfo {
   first_login?: boolean;
   oidc?: { enabled: boolean; display_name?: string; hide_password_login?: boolean };
 }
+
+/** Fluent's Card renders whatever element `as` names, but its types only allow 'div'. The sign-in card is the form itself, as before. */
+const FormCard = Card as unknown as React.ComponentType<Omit<CardProps, 'as'> & { as: 'form'; onSubmit: (e: React.FormEvent) => void }>;
 
 export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
   const s = useStyles();
@@ -93,8 +97,7 @@ export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
 
   return (
     <div className={s.bg}>
-      <form onSubmit={submit} style={{ maxWidth: '100%' }}>
-      <Card className={s.card}>
+      <FormCard className={s.card} as="form" onSubmit={submit}>
         {Brand}
         <h1 className={s.title}>{info.needs_setup ? 'Welcome' : 'Sign in'}</h1>
         {info.oidc?.enabled && (
@@ -143,8 +146,7 @@ export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
         </div>
         {form.kind === 'ad' && <Info>Only members of Domain Admins, Enterprise Admins, Administrators or an allowed admin group can sign in.</Info>}
         </>)}
-      </Card>
-      </form>
+      </FormCard>
     </div>
   );
 }

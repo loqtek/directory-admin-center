@@ -246,7 +246,8 @@ const useTableStyles = makeStyles({
     '& .fui-Button': { whiteSpace: 'nowrap', overflowWrap: 'normal', flexShrink: 0 },
   },
   link: { color: tokens.colorBrandForegroundLink, cursor: 'pointer', ':hover': { textDecoration: 'underline' } },
-  footer: { padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '12px', color: tokens.colorNeutralForeground3 },
+  // No gap: an earlier `gap: 12` had no unit, which Griffel passes through and browsers ignore, so the footer never had one.
+  footer: { padding: '8px 12px', display: 'flex', alignItems: 'center', color: tokens.colorNeutralForeground3 },
 });
 
 export interface Column<R> {
