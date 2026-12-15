@@ -170,7 +170,7 @@ function Overview({ sum, att, failed, go }: { sum: Summary | null; att: { items:
     ...(skewed.length && skewed.length === sum.dcs.filter((d) => d.ok).length
       ? [{ severity: 'warning' as const, title: 'This console\'s clock is wrong, or every DC\'s is', detail: `They're ${Math.round(Math.abs(skewed[0].skew || 0) / 60)} minutes apart. If the DCs agree with each other, check the clock of the computer running the console.` }]
       : skewed.map((d) => ({ severity: 'error' as const, title: `${d.name}'s clock is ${Math.round(Math.abs(d.skew || 0) / 60)} minutes off`, detail: 'Sign-ins fail once clocks are more than 5 minutes apart. Fix time synchronization on it.' }))),
-    ...sum.dcs.filter((d): d is LiveDc & { cert_days: number } => d.cert_days !== null && d.cert_days < 21).map((d) => ({ severity: d.cert_days < 0 ? 'error' as const : 'warning' as const, title: d.cert_days < 0 ? `${d.name}'s LDAPS certificate has expired` : `${d.name}'s LDAPS certificate expires in ${d.cert_days} days`, link: '/certificates' })),
+    ...sum.dcs.filter((d): d is LiveDc & { cert_days: number } => d.cert_days !== null && d.cert_days < 21).map((d) => ({ severity: d.cert_days < 0 ? 'error' as const : 'warning' as const, title: d.cert_days < 0 ? `${d.name}'s LDAPS certificate has expired` : `${d.name}'s LDAPS certificate expires in ${d.cert_days} days`, link: '/certificates/ldaps' })),
     ...(att?.items || []),
   ];
   return (

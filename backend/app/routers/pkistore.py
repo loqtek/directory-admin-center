@@ -146,7 +146,7 @@ def overview(request: Request):
             "key_types": [{"id": k, "label": v} for k, v in ca.KEY_TYPES.items()],
             "profiles": [{"id": k, **{x: v[x] for x in ("label", "description", "days", "kind")}} for k, v in ca.PROFILES.items()],
             "pending": sum(1 for r in reqs if r["status"] == "pending" and (can_issue or r["by"] == s.actor)),
-            "expiring": sum(1 for c in certs if not c.get("revoked") and 0 <= _days_left(c) < 30),
+            "expiring": sum(1 for c in certs if not c.get("revoked") and not c.get("replaced_by") and 0 <= _days_left(c) < 30),
             "settings": _settings(), "can_issue": can_issue, "can_manage": permissions.has(s, "certs.manage"),
             "default_org": "", "domains": sorted({d["domain"].lower() for d in dcstore.list_dcs() if d.get("domain")})}
 
@@ -392,7 +392,7 @@ def _cert_view(c, names):
     return {k: c.get(k) for k in ("id", "ca_id", "profile", "subject", "cn", "sans", "serial", "not_before", "not_after", "by", "created", "owner",
                                   "revoked", "key_desc", "request_id", "sha256", "smartcard")} | {
         "ca": names.get(c["ca_id"], "(deleted CA)"), "has_key": bool(c.get("key")), "days_left": int(left),
-        "status": "revoked" if c.get("revoked") else "expired" if left < 0 else "expiring" if left < 30 else "valid"}
+        "status": "revoked" if c.get("revoked") else "expired" if left < 0 else "replaced" if c.get("replaced_by") else "expiring" if left < 30 else "valid"}
 
 
 @router.get("/certs")
@@ -537,6 +537,18 @@ def forget_key(cert_id: int, request: Request):
     return {"ok": True}
 
 
+def _revoke(s, c, reason: str) -> bool:
+    """Revoke a certificate; False when its CA's key is offline, so the CRL can't be re-signed here."""
+    c["revoked"] = {"at": _iso(dt.datetime.now(dt.timezone.utc).replace(microsecond=0)), "reason": reason, "by": s.actor}
+    db.doc_save("pki_certs", c)
+    audit(s, "pki.revoke", c["subject"], True, {"serial": c["serial"], "reason": reason})
+    try:
+        _crl(_ca(c["ca_id"]), force=True)
+        return True
+    except (PkiError, HTTPException):
+        return False
+
+
 class RevokeIn(BaseModel):
     reason: str = "unspecified"
 
@@ -549,14 +561,7 @@ def revoke(cert_id: int, b: RevokeIn, request: Request):
         raise HTTPException(400, "Unknown reason")
     if c.get("revoked"):
         raise HTTPException(409, "Already revoked")
-    c["revoked"] = {"at": _iso(dt.datetime.now(dt.timezone.utc).replace(microsecond=0)), "reason": b.reason, "by": s.actor}
-    db.doc_save("pki_certs", c)
-    audit(s, "pki.revoke", c["subject"], True, {"serial": c["serial"], "reason": b.reason})
-    try:
-        _crl(_ca(c["ca_id"]), force=True)
-        return {"ok": True, "crl": True}
-    except (PkiError, HTTPException):
-        return {"ok": True, "crl": False}  # the CA key is offline: the CRL can't be re-signed here
+    return {"ok": True, "crl": _revoke(s, c, b.reason)}
 
 
 # ------------------------------------------------------------------ requests
@@ -683,6 +688,19 @@ def _bundle(d):
     return pki.cert_pem(_chain(d))
 
 
+def _trust_dc(dc, d) -> str:
+    """Verify this DC's LDAPS certificate against CA d from now on. Only saved if that works; returns why not, or ''."""
+    p = ldap_probe({**dc, "verify_tls": True, "ca_cert": _bundle(d)})
+    if p["ok"]:
+        raw = db.doc_get("dcs", dc["id"])
+        raw.update(verify_tls=True, ca_cert=_bundle(d))
+        db.doc_save("dcs", raw)
+        return ""
+    err = str(p.get("error"))
+    return (f"its certificate isn't for the name {dc['host']}" if "hostname" in err.lower() or "ip address mismatch" in err.lower() or "match" in err.lower()
+            else "its certificate wasn't issued by this CA" if "self-signed" in err or "unable to get" in err or "verify failed" in err else err)
+
+
 class TrustIn(BaseModel):
     dc_ids: list[int] = []
     off: bool = False
@@ -707,25 +725,22 @@ def trust_ldaps(ca_id: int, b: TrustIn, request: Request):
             db.doc_save("dcs", raw)
             results.append({"dc": dc["name"], "ok": True})
             continue
-        p = ldap_probe({**dc, "verify_tls": True, "ca_cert": _bundle(d)})
-        if p["ok"]:
-            raw.update(verify_tls=True, ca_cert=_bundle(d))
-            db.doc_save("dcs", raw)
-            results.append({"dc": dc["name"], "ok": True})
-        else:
-            err = str(p.get("error"))
-            why = ("its certificate wasn't issued by this CA" if "self-signed" in err or "unable to get" in err or "verify failed" in err
-                   else f"its certificate isn't for the name {dc['host']}" if "hostname" in err.lower() or "match" in err.lower() else err)
-            results.append({"dc": dc["name"], "ok": False, "error": why})
+        why = _trust_dc(dc, d)
+        results.append({"dc": dc["name"], "ok": not why, **({"error": why} if why else {})})
     audit(s, "pki.trust_ldaps", d["name"], any(x["ok"] for x in results), {"off": b.off, "results": results})
     return {"results": results}
 
 
 
+def _ldaps_port(dc) -> int:
+    """The LDAPS port, also for a DC the console itself reaches with StartTLS on 389."""
+    return int(dc.get("port") or 636) if dc.get("use_ssl") else 636
+
+
 def _served_sha(dc) -> str:
     ctx = ssl.create_default_context()
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-    with socket.create_connection((dc["host"], int(dc.get("port") or 636)), 5) as sock, ctx.wrap_socket(sock) as tls:
+    with socket.create_connection((dc["host"], _ldaps_port(dc)), 5) as sock, ctx.wrap_socket(sock) as tls:
         return pki.fingerprint(pki.load_certs(tls.getpeercert(binary_form=True))[0])
 
 
@@ -751,11 +766,16 @@ def install_dc(cert_id: int, b: InstallIn, request: Request):
         raise HTTPException(409, "The private key isn't in the console, so it can't be installed")
     if c["profile"] not in ("dc", "web", "computer"):
         raise HTTPException(400, "Only server certificates can be used for LDAPS")
-    cert = pki.load_certs(c["cert"])[0]
     short = dc["host"].lower()
-    names = [x.lower() for x in pki.sans(cert)]
+    names = [x.lower() for x in pki.sans(pki.load_certs(c["cert"])[0])]
     if short not in names and not any(n.startswith("*.") and short.split(".", 1)[-1] == n[2:] for n in names):
         raise HTTPException(400, f"The certificate doesn't include the name {dc['host']}, so clients would reject it")
+    return install_on_dc(s, c, dc)
+
+
+def install_on_dc(s, c, dc) -> dict:
+    """Put certificate c (with its key) on a Samba DC. Raises HTTPException, with the old files back in place, if it doesn't work out."""
+    cert = pki.load_certs(c["cert"])[0]
     doc = db.doc_get("pki_cas", c["ca_id"])
     chain = _chain(doc) if doc else []
     ts = time.strftime("%Y%m%d%H%M%S")
@@ -775,6 +795,9 @@ def install_dc(cert_id: int, b: InstallIn, request: Request):
             for k in written:
                 r.root_check("tls-install", k, ts, stdin=base64.b64encode(parts[k].encode()))
             steps.append(f"Installed the certificate (old files kept as *.adac-{ts})")
+            if c.get("replaced_by"):  # back in use: warn about its expiry again
+                c["replaced_by"] = None
+                db.doc_save("pki_certs", c)
             if not restart:
                 audit(s, "pki.install_dc", dc["name"], True, {"cert": c["subject"], "restarted": False})
                 return {"ok": True, "restarted": False, "steps": steps + ["This DC doesn't run Samba through systemd: restart Samba yourself to use it"]}
@@ -786,7 +809,7 @@ def install_dc(cert_id: int, b: InstallIn, request: Request):
                     served = _served_sha(dc)
                     if served == c["sha256"]:
                         break
-                except OSError:
+                except (OSError, PkiError):
                     continue
             if res["code"] != 0 or served != c["sha256"]:
                 rollback()

@@ -234,8 +234,8 @@ def attention(request: Request, ad: AD = Depends(ad_dep)):
             pass
         for c in db.doc_list("pki_certs"):
             left = (dt.datetime.fromisoformat(c["not_after"]) - dt.datetime.now(dt.timezone.utc)).days
-            if not c.get("revoked") and 0 <= left < 30:
-                add("error" if left < 7 else "warning", f"The certificate for {c['cn']} expires in {left} days", "", "/certificates")
+            if not c.get("revoked") and not c.get("replaced_by") and 0 <= left < 30:
+                add("error" if left < 7 else "warning", f"The certificate for {c['cn']} expires in {left} days", "", "/certificates/ldaps" if c["profile"] == "dc" else "/certificates")
         pending = [r for r in db.doc_list("pki_requests") if r["status"] == "pending"]
         if pending and permissions.has(s, "certs.issue"):
             add("info", f"{len(pending)} certificate request{'s' if len(pending) > 1 else ''} waiting for approval", "", "/certificates/requests")

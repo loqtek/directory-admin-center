@@ -13,6 +13,7 @@ import { api } from '../api.ts';
 import { DataTable, ErrorBar, Info, KeyValues, Loading, Mono, ObjectPicker, Page, SelectField, SimpleDialog, TextField, useAsync, useUi } from '../components/common.tsx';
 import { CertSummary, PemInput } from '../components/TlsSettings.tsx';
 import { dnName, fmtDate } from '../util.ts';
+import Ldaps from './Ldaps.tsx';
 import type { CertInfo, DcConfig } from '../types.ts';
 
 // ------------------------------------------------------------------ API shapes
@@ -115,7 +116,7 @@ export function saveBase64(filename: string, b64: string) {
 const go = (url: string) => { window.location.href = url; };
 
 type BadgeColor = 'success' | 'warning' | 'danger' | 'informative';
-const STATUS: Record<string, [BadgeColor, string]> = { valid: ['success', 'Valid'], expiring: ['warning', 'Expires soon'], expired: ['danger', 'Expired'], revoked: ['danger', 'Revoked'] };
+const STATUS: Record<string, [BadgeColor, string]> = { valid: ['success', 'Valid'], expiring: ['warning', 'Expires soon'], expired: ['danger', 'Expired'], revoked: ['danger', 'Revoked'], replaced: ['informative', 'Replaced'] };
 const StatusTag = ({ s }: { s: string }) => { const [color, label] = STATUS[s] || ['informative', s]; return <Badge appearance="tint" color={color}>{label}</Badge>; };
 
 // ================================================================== take a CA's private key out of the console
@@ -318,7 +319,7 @@ function TrustResults({ title, results, onClose }: { title: string; results: Tru
   return (
     <SimpleDialog open title={title} onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
       {results.map((r) => <Info key={r.dc} intent={r.ok ? 'success' : 'warning'} title={r.dc}>{r.ok ? 'Its certificate checks out. The console now verifies it on every connection.' : `Not changed: ${r.error}.`}</Info>)}
-      {results.some((r) => !r.ok) && <Text>To fix that, issue a “Domain controller (LDAPS)” certificate with that DC's name and install it there, then try again.</Text>}
+      {results.some((r) => !r.ok) && <Text>To fix that, give the DC a certificate from this CA on the LDAPS tab.</Text>}
     </SimpleDialog>
   );
 }
@@ -719,6 +720,7 @@ export default function Certificates() {
   const tab = useLocation().pathname.split('/')[2] || 'issued';
   const q = useAsync(() => api.get<PkiOverview>('/api/pki/overview'), []);
   const o = q.data;
+  const [publish, setPublish] = useState<PkiCa | null>(null);
   useEffect(() => { q.reload(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Page title="Certificates" description="Your own certificate authority: issue certificates for servers, domain controllers and people, approve requests, and revoke them."
@@ -726,6 +728,7 @@ export default function Certificates() {
       <TabList selectedValue={tab} onTabSelect={(_, d) => nav(d.value === 'issued' ? '/certificates' : `/certificates/${d.value}`)}>
         <Tab value="issued">Certificates</Tab>
         <Tab value="requests">Requests{o?.pending ? ` (${o.pending})` : ''}</Tab>
+        <Tab value="ldaps">LDAPS</Tab>
         <Tab value="authorities">Authorities</Tab>
       </TabList>
       <ErrorBar error={q.error} />
@@ -733,6 +736,8 @@ export default function Certificates() {
       {o && o.expiring > 0 && tab === 'issued' && <Info intent="warning" title={`${o.expiring} certificate${o.expiring === 1 ? '' : 's'} expire${o.expiring === 1 ? 's' : ''} within 30 days`}>Issue new ones and install them in time.</Info>}
       {o && tab === 'issued' && <CertList o={o} reload={q.reload} />}
       {o && tab === 'requests' && <Requests o={o} reload={q.reload} />}
+      {o && tab === 'ldaps' && <Ldaps o={o} reload={q.reload} onPublish={setPublish} />}
+      {publish && <PublishDialog ca={publish} onClose={() => setPublish(null)} />}
       {o && tab === 'authorities' && <Authorities o={o} reload={q.reload} />}
     </Page>
   );

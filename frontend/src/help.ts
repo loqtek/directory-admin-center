@@ -41,9 +41,12 @@ export const HELP: Record<string, HelpEntry> = {
     sections: [
       ['Root and intermediate', 'Computers trust the **root CA**. The **intermediate CA** under it signs everyday certificates, so the root\'s key can be taken offline (Authorities > menu > Take the private key offline). Create both with the wizard, or import yours.'],
       ['RSA or ECDSA', 'ECDSA is smaller and faster and works everywhere current. Choose RSA for old devices.'],
-      ['Kinds of certificate', '**Web server** for HTTPS, **Domain controller** for LDAPS (can be installed on a Samba DC from here), **Computer** for Wi-Fi or VPN, **User** for people, **Code signing** for scripts.'],
+      ['Kinds of certificate', '**Web server** for HTTPS, **Domain controller** for LDAPS (the LDAPS tab issues and installs these for you), **Computer** for Wi-Fi or VPN, **User** for people, **Code signing** for scripts.'],
       ['Requests', 'Someone sends a certificate request (CSR), or just what they need; a person with the Issue permission checks the names and approves or denies it.'],
       ['Trust it in the domain', 'Publishes the CA in Active Directory, so every domain-joined Windows computer trusts its certificates. Leave "signing in" off unless you use smart cards: with it on, whoever can issue certificates here can sign in as anyone.'],
+      ['LDAPS', 'Shows the certificate each DC really serves, checked the way a client would. Out of the box Samba makes its own temporary one, which no client can verify. **Set up LDAPS** checks the DC over SSH, issues a certificate from your CA, installs it, restarts Samba and tests it. If Samba doesn\'t come back with it, the old files are put back.'],
+      ['Trusting LDAPS on clients', 'Clients need your **root CA**: publish it to the domain for Windows computers, and copy the .crt to Linux servers, appliances and apps. They have to connect by a name in the certificate, not by IP address.'],
+      ['Renewing LDAPS', 'The console warns 30 days ahead. **Renew** issues a new certificate and installs it the same way.'],
       ['Verify LDAPS with it', 'The console then checks each DC\'s certificate on every connection. A DC is only switched over once that works for it.'],
       ['Revoking', 'Adds the certificate to the CA\'s revocation list. Programs only notice if they can download that list: set its web address before issuing certificates (Authorities).'],
     ],

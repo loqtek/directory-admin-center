@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from . import config, crypto, db, dcstore, sessions, tlsrt
 from .ldapconn import LdapError
 from .remote import RemoteError
-from .routers import auth, custommacros, groupbulk, gppmacros, live, pkistore, setup, stale, swdeploy, dcadmin, dcbackup, dcjoin, dcremove, sysvolrepl, directory, domain, gpo, macros, objects, oidc, replication, roles, settings, snapshots, sysvolsync, tls
+from .routers import auth, custommacros, groupbulk, gppmacros, ldapscert, live, pkistore, setup, stale, swdeploy, dcadmin, dcbackup, dcjoin, dcremove, sysvolrepl, directory, domain, gpo, macros, objects, oidc, replication, roles, settings, snapshots, sysvolsync, tls
 
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -65,7 +65,7 @@ async def remote_error(request: Request, exc: RemoteError):
     return JSONResponse({"detail": exc.message}, status_code=exc.status)
 
 
-for r in (auth.router, setup.router, pkistore.router, pkistore.public_router, live.router, directory.router, objects.router, domain.router, gpo.router, dcadmin.router,
+for r in (auth.router, setup.router, ldapscert.router, pkistore.router, pkistore.public_router, live.router, directory.router, objects.router, domain.router, gpo.router, dcadmin.router,
           swdeploy.router, groupbulk.router, gppmacros.router, stale.router, custommacros.router, macros.router, settings.router, tls.router, dcjoin.router, dcremove.router, sysvolrepl.router, replication.router, sysvolsync.router, roles.router, oidc.router, snapshots.router, dcbackup.router):
     app.include_router(r)
 
