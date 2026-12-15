@@ -10,6 +10,7 @@ import type { Role } from '../components/RolesSettings.tsx';
 import type { DcConfig } from '../types.ts';
 import TlsSettings from '../components/TlsSettings.tsx';
 import OidcSettings from '../components/OidcSettings.tsx';
+import M365Settings from '../components/M365Settings.tsx';
 import RolesSettings from '../components/RolesSettings.tsx';
 import { useAuth } from '../App.tsx';
 import { fmtTs } from '../util.ts';
@@ -233,11 +234,13 @@ export default function Settings() {
         <Tab value="access">Sign-in</Tab>
         <Tab value="roles">Roles</Tab>
         <Tab value="sso">Single sign-on</Tab>
+        <Tab value="microsoft">Microsoft 365</Tab>
         <Tab value="certificate">Certificate</Tab>
       </TabList>
       <Routes>
         <Route path="roles" element={<RolesSettings />} />
         <Route path="sso" element={<OidcSettings />} />
+        <Route path="microsoft" element={<M365Settings />} />
         <Route path="certificate" element={<TlsSettings />} />
         <Route path="service-account" element={<ServiceAccount />} />
         <Route path="local-users" element={<LocalUsers />} />

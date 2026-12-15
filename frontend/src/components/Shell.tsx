@@ -8,7 +8,7 @@ import {
   HomeRegular, PersonRegular, PeopleRegular, DesktopRegular, FolderRegular, DatabaseRegular,
   FlashRegular, BuildingRegular, GlobeRegular, DocumentRegular, ServerRegular, HistoryRegular,
   SettingsRegular, NavigationRegular, SignOutRegular, SearchRegular, ChevronDownRegular, ChevronRightRegular,
-  PulseRegular, CertificateRegular, GridDotsRegular, WeatherMoonRegular, ArrowRepeatAllRegular,
+  PulseRegular, CertificateRegular, CloudRegular, GridDotsRegular, WeatherMoonRegular, ArrowRepeatAllRegular,
 } from '@fluentui/react-icons';
 import { useAuth } from '../App.tsx';
 import { api } from '../api.ts';
@@ -98,6 +98,7 @@ const NAV: NavEntry[] = [
       { to: '/domain/trusts', label: 'Trusts' },
     ],
   },
+  { to: '/microsoft', label: 'Microsoft 365', icon: <CloudRegular /> }, // only shown when a tenant is connected
   { to: '/dns', label: 'DNS', icon: <GlobeRegular /> },
   { to: '/dcs', label: 'Domain controllers', icon: <ServerRegular /> },
   {
@@ -238,7 +239,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className={s.navItem} onClick={() => setCollapsed(!collapsed)} role="button" aria-label="Toggle navigation">
             <span className={s.icon}><NavigationRegular /></span>
           </div>
-          {NAV.map((item) => ('children' in item ? <NavGroup key={item.label} item={item} collapsed={collapsed} s={s} /> : (
+          {NAV.filter((item) => !('to' in item) || item.to !== '/microsoft' || me.m365).map((item) => ('children' in item ? <NavGroup key={item.label} item={item} collapsed={collapsed} s={s} /> : (
             <Tooltip key={item.to} content={item.label} relationship="label" positioning="after" visible={collapsed ? undefined : false}>
               <NavLink to={item.to} end={item.end} className={({ isActive }) => `${s.navItem} ${isActive ? s.active : ''}`}>
                 <span className={s.icon}>{item.icon}</span>{!collapsed && item.label}

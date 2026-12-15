@@ -4,10 +4,11 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from .. import adutil, crypto
+from .. import adutil, crypto, msgraph, permissions
 from ..adutil import UAC, GROUP_TYPE
 from ..ldapconn import AD, LdapError
 from ..sessions import ad_dep, audit
+from .m365 import MsAccount, create_for_ad, preflight
 
 router = APIRouter(prefix="/api", tags=["objects"])
 
@@ -186,15 +187,38 @@ def _set_cannot_change_password(ad: AD, dn: str, deny: bool):
                                    "sacl": None, "dacl": sd["dacl"]}), 0x04)
 
 
+class NewUserIn(NewUser):
+    microsoft: MsAccount | None = None   # also create a Microsoft 365 account
+    same_password: bool = True           # give it the AD account's first password
+
+
+def with_microsoft(ad: AD, u: NewUser, ms: MsAccount) -> list:
+    """Check the Microsoft half before AD is touched, and fill it in from the AD user. Returns warnings."""
+    permissions.require(ad.session, "m365.manage")
+    ms.displayName = ms.displayName or u.displayName or " ".join(x for x in (u.givenName, u.sn) if x) or u.sAMAccountName
+    ms.givenName, ms.surname = u.givenName, u.sn
+    ms.jobTitle, ms.department = str(u.attributes.get("title") or ""), str(u.attributes.get("department") or "")
+    ms.must_change, ms.enabled = u.must_change, u.enabled
+    warnings = preflight(msgraph.config_or_error(), ms, with_ad=True)
+    u.attributes = {**u.attributes, "mail": ms.address}
+    return warnings
+
+
 @router.post("/users")
-def new_user(body: NewUser, ad: AD = Depends(ad_dep)):
+def new_user(body: NewUserIn, ad: AD = Depends(ad_dep)):
+    ms_warnings = with_microsoft(ad, body, body.microsoft) if body.microsoft else []
     try:
         dn, generated, errors = create_user(ad, body)
     except LdapError as e:
         audit(ad, "user.create", body.sAMAccountName, False, {"error": e.message})
         raise
     audit(ad, "user.create", dn, True, {"groups": body.groups, "group_errors": errors})
-    return {"dn": dn, "password": generated, "warnings": errors}
+    out = {"dn": dn, "password": generated, "warnings": errors}
+    if body.microsoft:
+        if body.same_password:
+            body.microsoft.password = generated or body.password
+        out["microsoft"] = create_for_ad(ad, body.microsoft, dn, ms_warnings)
+    return out
 
 
 class ResetPw(BaseModel):

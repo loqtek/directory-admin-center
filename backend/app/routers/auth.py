@@ -5,7 +5,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from .. import adutil, config, crypto, db, dcstore, permissions, sessions
+from .. import adutil, config, crypto, db, dcstore, msgraph, permissions, sessions
 from ..ldapconn import AD, LdapError, connect
 from .oidc import public_info as oidc_public_info
 
@@ -82,6 +82,7 @@ def _me(s: sessions.Session):
         "permissions": sorted(permissions.perms_for(s)),
         "must_change_password": s.must_change,
         "needs_setup": not dcstore.list_dcs(),
+        "m365": msgraph.enabled() and permissions.has(s, "m365.manage"),
     }
 
 

@@ -22,6 +22,7 @@ import Audit from './pages/Audit.tsx';
 import Settings from './pages/Settings.tsx';
 import Certificates from './pages/Certificates.tsx';
 import Live from './pages/Live.tsx';
+import Microsoft from './pages/Microsoft.tsx';
 import FirstRun, { ChangePassword } from './pages/FirstRun.tsx';
 import type { AuthState, Me, Theme, ThemeMode } from './types.ts';
 
@@ -93,6 +94,7 @@ export default function App() {
                 <Route path="/recycle-bin" element={<RecycleBin />} />
                 <Route path="/macros/*" element={<Macros />} />
                 <Route path="/domain/*" element={<Domain />} />
+                <Route path="/microsoft" element={<Microsoft />} />
                 <Route path="/dns" element={<Dns />} />
                 <Route path="/gpo" element={<Gpo />} />
                 <Route path="/gpo/sysvol" element={<SysvolPage />} />

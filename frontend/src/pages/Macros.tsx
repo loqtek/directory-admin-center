@@ -14,6 +14,9 @@ import {
   DataTable, ErrText, ErrorBar, Info, KeyValues, Loading, ObjectPicker, OuPicker, Page, SelectField, Section, TextField, useAsync, useUi, useUpnSuffixes,
 } from '../components/common.tsx';
 import { PasswordReveal } from '../components/dialogs.tsx';
+import { LicencePicker, MsOutcome, useMsOptions } from '../components/M365.tsx';
+import type { MsCreated } from '../components/M365.tsx';
+import { useAuth } from '../App.tsx';
 import { DriveMaps, GroupBulk, LocalAdmins, SoftwareDeploy, StaleAccounts } from './MacroTools.tsx';
 import CustomMacros from './CustomMacros.tsx';
 import type { CustomMacro } from './CustomMacros.tsx';
@@ -49,6 +52,8 @@ interface OnboardConfig {
   upn_suffix?: string;
   /** Let the operator pick the suffix when onboarding. */
   prompt_upn_suffix?: boolean;
+  /** Also create a Microsoft 365 account. address is a template for the part before the @. */
+  m365?: { enabled: boolean; address: string; domain: string; licences: string[]; usage_location: string };
   fields: OnboardField[];
 }
 
@@ -99,9 +104,11 @@ interface OnboardPreview {
   password_mode: string;
   enabled: boolean;
   must_change: boolean;
+  microsoft?: { address: string; warnings: string[] } | null;
 }
 
 interface OnboardResult {
+  microsoft?: MsCreated;
   done?: boolean;
   dn?: string;
   password?: string;
@@ -170,7 +177,9 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Info intent="success" title="User created">{result.dn}</Info>
         <KeyValues items={[['Username', result.preview.sAMAccountName], ['UPN', result.preview.userPrincipalName], ['Groups', result.preview.groups.map(dnName).join(', ') || 'None']]} />
-        <PasswordReveal password={result.password} />
+        <PasswordReveal password={result.password} label={result.microsoft?.ok ? 'Temporary password, for AD and Microsoft 365' : undefined} />
+        {result.microsoft && <MsOutcome r={result.microsoft} />}
+        {!!result.microsoft && !result.microsoft.ok && <Text>Open the user and use the Microsoft 365 tab to create it.</Text>}
         {!!result.warnings?.length && <Info intent="warning" title="Warnings">{result.warnings.join('\n')}</Info>}
         <div><Button appearance="primary" onClick={() => { setResult(null); setValues({}); }}>Onboard another user</Button></div>
       </div>
@@ -207,6 +216,7 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
             ['Groups', result.preview.groups.map(dnName).join(', ') || 'None'],
             ['Password', result.preview.password_mode === 'generate' ? 'Generated automatically' : 'As entered'],
             ['Account', `${result.preview.enabled ? 'Enabled' : 'Disabled'}${result.preview.must_change ? ', must change password at first sign-in' : ''}`],
+            !!result.preview.microsoft && ['Microsoft 365', [result.preview.microsoft.address, ...result.preview.microsoft.warnings].join('. ')],
           ]} />
         </Card>
       )}
@@ -230,10 +240,10 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
                   columns={[
                     { key: 'i', label: '#', render: (r) => r.i + 1, width: 40 },
                     { key: 'user', label: 'Username', render: (r) => r.preview?.sAMAccountName },
-                    { key: 'status', label: 'Result', render: (r) => (r.done ? <Badge color="success">Created</Badge> : r.error || r.missing?.length || r.conflicts?.length ? <ErrText>{r.error || [...(r.missing || []), ...(r.conflicts || [])].join(', ')}</ErrText> : <Badge color="informative">OK to create</Badge>) },
+                    { key: 'status', label: 'Result', render: (r) => (r.done ? <><Badge color="success">Created</Badge>{r.microsoft && !r.microsoft.ok && <ErrText>Microsoft 365: {r.microsoft.error}</ErrText>}</> : r.error || r.missing?.length || r.conflicts?.length ? <ErrText>{r.error || [...(r.missing || []), ...(r.conflicts || [])].join(', ')}</ErrText> : <Badge color="informative">OK to create</Badge>) },
                     { key: 'password', label: 'Password', render: (r) => (r.password ? <code>{r.password}</code> : '') },
                   ]} />
-                {!bulk.dry && <Button icon={<ArrowDownloadRegular />} onClick={() => bulk.results && download('onboarding-results.csv', toCsv(bulk.results.map((r) => ({ user: r.preview?.sAMAccountName, upn: r.preview?.userPrincipalName, dn: r.dn, password: r.password, error: r.error || [...(r.missing || []), ...(r.conflicts || [])].join('; ') })), [{ key: 'user', label: 'sAMAccountName' }, { key: 'upn', label: 'UPN' }, { key: 'dn', label: 'DN' }, { key: 'password', label: 'Password' }, { key: 'error', label: 'Error' }]))}>Download results (contains passwords)</Button>}
+                {!bulk.dry && <Button icon={<ArrowDownloadRegular />} onClick={() => bulk.results && download('onboarding-results.csv', toCsv(bulk.results.map((r) => ({ user: r.preview?.sAMAccountName, upn: r.preview?.userPrincipalName, dn: r.dn, password: r.password, microsoft: r.microsoft?.ok ? r.microsoft.address : '', error: r.error || r.microsoft?.error || [...(r.missing || []), ...(r.conflicts || [])].join('; ') })), [{ key: 'user', label: 'sAMAccountName' }, { key: 'upn', label: 'UPN' }, { key: 'dn', label: 'DN' }, { key: 'password', label: 'Password' }, { key: 'microsoft', label: 'Microsoft 365' }, { key: 'error', label: 'Error' }]))}>Download results (contains passwords)</Button>}
               </>
             )}
           </>
@@ -385,6 +395,12 @@ function OnboardEditor({ m, setM }: { m: OnboardMacro; setM: (m: Macro) => void 
   const moveField = (i: number, d: number) => { const f = [...o.fields]; const [x] = f.splice(i, 1); f.splice(i + d, 0, x); setO('fields', f); };
   const [newAttr, setNewAttr] = useState('');
   const suffixes = useUpnSuffixes();
+  const { me } = useAuth();
+  const msOpts = useMsOptions(!!me.m365);
+  const mo = msOpts.data;
+  const ms = o.m365 || { enabled: false, address: '{givenName|lower|ascii}.{sn|lower|ascii}', domain: '', licences: [], usage_location: '' };
+  const msDomains = (mo?.domains || []).filter((d) => !d.federated);
+  const setMs = (patch: Partial<typeof ms>) => setO('m365', { ...ms, domain: ms.domain || (msDomains.find((d) => d.default) || msDomains[0])?.name || '', ...patch });
   // Choosing a suffix also points a UPN template that ends in @{domain} at {upn_suffix}, so the choice takes effect.
   const applySuffix = (patch: Partial<OnboardConfig>) => setM({ ...m, onboard: { ...o, ...patch,
     fields: o.fields.map((f) => (f.attr === 'userPrincipalName' && !f.prompt && /@\{domain\}$/.test(f.default || '') ? { ...f, default: (f.default || '').replace(/@\{domain\}$/, '@{upn_suffix}') } : f)) } });
@@ -444,6 +460,22 @@ function OnboardEditor({ m, setM }: { m: OnboardMacro; setM: (m: Macro) => void 
           <Checkbox label="Password never expires" checked={!!o.password_never_expires} onChange={(_, d) => setO('password_never_expires', !!d.checked)} />
         </div>
       </Section>
+      {(!!me.m365 || ms.enabled) && (
+        <Section title="Microsoft 365">
+          <ErrorBar error={msOpts.error} />
+          {mo?.synced && <Info intent="warning">This tenant is synced from AD, so the sync creates the Microsoft accounts. Leave this off.</Info>}
+          <Switch label="Also create a Microsoft 365 account with email" checked={ms.enabled} onChange={(_, d) => setMs({ enabled: !!d.checked })} />
+          {ms.enabled && (
+            <>
+              <TextField label="Email address template (before the @)" value={ms.address} onChange={(v) => setMs({ address: v })} hint="The address also goes into the AD user's Email attribute" />
+              {mo && <SelectField label="Domain" value={ms.domain} onChange={(v) => setMs({ domain: v })} options={msDomains.map((d) => ({ value: d.name, label: `@${d.name}` }))} />}
+              {mo && <LicencePicker o={mo} value={ms.licences} onChange={(v) => setMs({ licences: v })} owned={ms.licences} />}
+              <TextField label="Usage location" value={ms.usage_location} onChange={(v) => setMs({ usage_location: v.toUpperCase() })} maxLength={2} placeholder={mo?.usage_location || 'US'} hint="Two-letter country code. Empty: the default from Settings" />
+              <Text size={200}>It gets the same temporary password as the AD account. Whoever runs this macro needs the “Manage Microsoft 365 accounts” permission.</Text>
+            </>
+          )}
+        </Section>
+      )}
     </>
   );
 }

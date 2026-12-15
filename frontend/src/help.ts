@@ -60,6 +60,17 @@ export const HELP: Record<string, HelpEntry> = {
       ['Properties panel', '**Account** holds the sign-in options (password never expires, smart card required, etc.) and expiry. **Member of** shows group memberships, including nested ones. **Attribute editor** shows every AD attribute. **Security** is the account\'s access control list.'],
     ],
   },
+  '/microsoft': {
+    title: 'Microsoft 365',
+    intro: 'Accounts in your Microsoft 365 tenant: create them, assign licences, reset passwords and block sign-in.',
+    sections: [
+      ['Two accounts, not one', 'Someone\'s AD account and Microsoft account are separate. They can start with the same temporary password, but changing one later doesn\'t change the other, and disabling someone in AD doesn\'t block their email. The **Microsoft 365** tab of an AD user shows the account with the same email address.'],
+      ['Creating both', 'Tick **Also create a Microsoft 365 account** when adding a user, or turn it on in an onboarding macro. The address, domain and licences are checked first, so nothing is created if they can\'t work.'],
+      ['Licences and email', 'A mailbox comes with a licence marked **mailbox**. Taking it away deletes the mailbox after about 30 days.'],
+      ['Blocking', '**Block sign-in** also signs them out. Mail keeps arriving.'],
+      ['Synced tenants', 'If Entra Connect copies your AD to Microsoft, it creates and updates those accounts itself. Here you can still assign their licences.'],
+    ],
+  },
   '/contacts': { title: 'Contacts', intro: 'Mail contacts: people outside the organization who appear in the address book. They cannot sign in.', sections: [] },
   '/recycle-bin': {
     title: 'Deleted objects',
@@ -175,6 +186,7 @@ export const HELP: Record<string, HelpEntry> = {
     intro: 'Define what operators fill in and what is computed.',
     sections: [
       ['Fields', '**Ask** shows the field to the operator, **Required** makes it mandatory, **Template** computes a value, e.g. {givenName|first:1|lower}{sn|lower}. Filters: lower, upper, title, trim, ascii, nospace, first:N, last:N, replace:a:b, default:x. Variables: {domain} {netbios} {date} {operator}, and {upn_suffix}: the sign-in suffix set under Placement (the domain unless you pick an extra one in Domain > Overview).'],
+      ['Microsoft 365', 'With a tenant connected, the macro can also create the person\'s Microsoft account and mailbox. Its address, domain and licences are set in the macro.'],
       ['Groups and OU', 'Fixed groups and OU, or let the operator choose from a list, or copy groups from a template user.'],
     ],
   },
@@ -380,6 +392,16 @@ export const HELP: Record<string, HelpEntry> = {
       ['AD changes', 'The provider does not hand over AD passwords, so SSO users act in AD through the service account. The console\'s audit log records the person ("oidc:name"); AD itself shows the service account. Sign in with an AD password when a change must be made as yourself.'],
       ['authentik', 'Create an OAuth2/OpenID Provider (confidential), paste the redirect URI shown here, add the "groups" scope mapping, and use the provider\'s Issuer URL, client ID and secret here. Then create an Application for it.'],
       ['Break-glass', '"Show only the SSO button" still leaves "Use a password instead" on the sign-in page, so AD and local accounts work if the provider is down.'],
+    ],
+  },
+  '/settings/microsoft': {
+    title: 'Settings · Microsoft 365',
+    intro: 'Connect your Microsoft 365 tenant through an app you register in Entra.',
+    sections: [
+      ['Certificate or secret', 'With a **certificate** the private key never leaves this console, and you only upload the public part. A **client secret** is simpler, but it\'s a password that expires without warning.'],
+      ['Renewing the certificate', 'The console warns 30 days ahead. Create a new one, upload it in Entra, and press **Check the connection**: the old one stays in use until Microsoft accepts the new one.'],
+      ['Permissions', 'Give the app only what you use. Resetting passwords also needs the **User Administrator** role on the app. Microsoft protects administrator accounts from it.'],
+      ['Who can use it', 'Roles with **Manage Microsoft 365 accounts** (Settings > Roles), and administrators who sign in with their AD account.'],
     ],
   },
   '/settings/certificate': {

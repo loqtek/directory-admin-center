@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from .. import adutil, db, dcstore, permissions, pki, tlsrt
+from .. import adutil, db, dcstore, msgraph, permissions, pki, tlsrt
 from ..ldapconn import AD, CTRL_SHOW_DELETED, LdapError
 from ..remote import Remote, RemoteError
 from ..sessions import ad_dep, audit, get as get_session, open_ad_on
@@ -232,6 +232,11 @@ def attention(request: Request, ad: AD = Depends(ad_dep)):
                 add("error" if d["days_left"] < 7 else "warning", "This console's certificate expires soon", f"{d['days_left']} days left", "/settings/certificate")
         except Exception:  # noqa: BLE001
             pass
+        ms = msgraph.get_config()
+        if ms["enabled"] and ms["auth"] == "cert" and ms["cert"]:
+            left = (dt.datetime.fromisoformat(ms["cert"]["not_after"]) - dt.datetime.now(dt.timezone.utc)).days
+            if left < 30:
+                add("error" if left < 7 else "warning", "The certificate for Microsoft 365 expires soon" if left >= 0 else "The certificate for Microsoft 365 has expired", "Make a new one and upload it to Entra", "/settings/microsoft")
         for c in db.doc_list("pki_certs"):
             left = (dt.datetime.fromisoformat(c["not_after"]) - dt.datetime.now(dt.timezone.utc)).days
             if not c.get("revoked") and not c.get("replaced_by") and 0 <= left < 30:

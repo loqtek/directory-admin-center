@@ -15,6 +15,8 @@ import {
   TextField, kindIcon, useAsync, useUi, useUpnSuffixes, invalidateOuCache,
 } from './common.tsx';
 import { DeleteDialog, MoveDialog, ResetPasswordDialog } from './dialogs.tsx';
+import { MsForAdUser } from './M365.tsx';
+import { useAuth } from '../App.tsx';
 import { all, dnName, fmtDate, first, ouPath, parentDn, prettyValue } from '../util.ts';
 import type { Command } from './common.tsx';
 import type { DirEntry, DirObject } from '../types.ts';
@@ -606,7 +608,7 @@ function LapsBox({ dn }: { dn: string }) {
 }
 
 // ------------------------------------------------------------------ the panel
-const TAB_LABELS: Record<string, string> = { overview: 'Overview', account: 'Account', general: 'General', address: 'Address', organization: 'Organization', telephones: 'Telephones', profile: 'Profile', memberof: 'Member of', members: 'Members', unix: 'UNIX attributes', attributes: 'Attribute editor', security: 'Security', gpo: 'Group Policy' };
+const TAB_LABELS: Record<string, string> = { overview: 'Overview', account: 'Account', general: 'General', address: 'Address', organization: 'Organization', telephones: 'Telephones', profile: 'Profile', memberof: 'Member of', members: 'Members', unix: 'UNIX attributes', attributes: 'Attribute editor', security: 'Security', gpo: 'Group Policy', m365: 'Microsoft 365' };
 
 const TABS_OF_KIND: Record<string, string[]> = {
   user: ['overview', 'account', 'general', 'address', 'organization', 'telephones', 'profile', 'memberof', 'unix', 'attributes', 'security'],
@@ -642,7 +644,8 @@ export default function ObjectPanel({ dn, open, onClose, onChanged }: { dn: stri
     try { const r = await api.post<{ dn: string }>('/api/dir/rename', { dn: curDn, name: renameTo, display_name: kind === 'user' }); setCurDn(r.dn); setDialog(null); notify.success('Renamed'); invalidateOuCache(); onChanged?.(); } catch (e) { notify.error(e); }
   };
 
-  const tabs = (kind && TABS_OF_KIND[kind]) || ['overview', 'attributes', 'security'];
+  const { me } = useAuth();
+  const tabs = [...((kind && TABS_OF_KIND[kind]) || ['overview', 'attributes', 'security']), ...(kind === 'user' && me.m365 ? ['m365'] : [])];
 
   const commands: Command[] = obj ? [
     kind === 'user' && { label: 'Reset password', icon: <KeyRegular />, onClick: () => setDialog('reset') },
@@ -732,6 +735,7 @@ export default function ObjectPanel({ dn, open, onClose, onChanged }: { dn: stri
               {tab === 'attributes' && <AttributeEditor obj={obj} onSaved={changed} />}
               {tab === 'security' && <SecurityTab dn={obj.dn} />}
               {tab === 'gpo' && <GpoLinksTab dn={obj.dn} />}
+              {tab === 'm365' && <MsForAdUser obj={obj} onChanged={changed} />}
             </div>
           </div>
         )}

@@ -98,6 +98,8 @@ export interface Me {
   permissions: string[];
   must_change_password?: boolean;
   needs_setup?: boolean;
+  /** A Microsoft 365 tenant is connected and this person may manage its accounts. */
+  m365?: boolean;
   [key: string]: any;
 }
 

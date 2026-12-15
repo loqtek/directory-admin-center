@@ -3,6 +3,9 @@ import { Button, Checkbox, Radio, RadioGroup, Text, tokens } from '@fluentui/rea
 import { CopyRegular } from '@fluentui/react-icons';
 import { api } from '../api.ts';
 import { ErrorBar, Info, ObjectPicker, OuPicker, SelectField, SimpleDialog, TextField, invalidateOuCache, useUi, useUpnSuffixes } from './common.tsx';
+import { useAuth } from '../App.tsx';
+import { MS_EMPTY, MsFields, MsOutcome, msBody, suggestAddress, useMsOptions } from './M365.tsx';
+import type { MsCreated, MsDraft } from './M365.tsx';
 import { copyText, dnName } from '../util.ts';
 
 /** Props shared by the create/reset dialogs. onDone gets the server's reply. */
@@ -103,7 +106,17 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
   const [u, setU] = useState(empty);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ dn: string; password?: string; warnings?: string[] } | null>(null);
+  const [result, setResult] = useState<{ dn: string; password?: string; warnings?: string[]; microsoft?: MsCreated } | null>(null);
+  // A Microsoft 365 account next to the AD one, when a tenant is connected
+  const { me } = useAuth();
+  const [ms, setMs] = useState(false);
+  const [msDraft, setMsDraft] = useState<MsDraft>(MS_EMPTY);
+  const [samePw, setSamePw] = useState(true);
+  const msOpts = useMsOptions(!!me.m365 && !!open);
+  const mo = msOpts.data;
+  const [mailLocal, mailDomain] = u.attributes.mail.toLowerCase().split('@');
+  const msV = { ...msDraft, domain: msDraft.domain || (mo?.domains.some((d) => d.name === mailDomain && !d.federated) ? mailDomain : '') };
+  const msSuggested = mailLocal || suggestAddress(u.givenName, u.sn, u.sAMAccountName);
   // With extra sign-in suffixes, the UPN is picked as name + suffix; otherwise it's one free-text field as before.
   const suffixes = useUpnSuffixes();
   const pickSuffix = !!suffixes?.suffixes.length;
@@ -117,16 +130,26 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
     }
     return n;
   });
-  const close = () => { setU(empty); setUpnName(''); setUpnSuffix(''); setResult(null); setError(null); onClose(); };
+  const close = () => { setU(empty); setUpnName(''); setUpnSuffix(''); setMs(false); setMsDraft(MS_EMPTY); setResult(null); setError(null); onClose(); };
   const submit = async () => {
     setBusy(true); setError(null);
     try {
       const name = upnName.trim() || u.sAMAccountName;
       const upn = pickSuffix ? (name ? `${name}@${upnSuffix || suffixes?.domain}` : '') : u.userPrincipalName;
       const body = { ...u, userPrincipalName: upn, attributes: Object.fromEntries(Object.entries(u.attributes).filter(([, v]) => v)) };
-      const r = await api.post('/api/users', body);
+      const r = await api.post('/api/users', { ...body, ...(ms && mo ? { microsoft: msBody(mo, msV, msSuggested), same_password: samePw } : {}) });
       setResult(r); onDone?.(r);
     } catch (e) { setError(e); } finally { setBusy(false); }
+  };
+  const retryMs = async () => {
+    if (!mo || !result) return;
+    setBusy(true);
+    const refused = /password/i.test(result.microsoft?.error || ''); // Microsoft didn't accept the shared one: make up another
+    try {
+      const r = await api.post<MsCreated>('/api/m365/users', { ...msBody(mo, msV, msSuggested), displayName: u.displayName, givenName: u.givenName, surname: u.sn, jobTitle: u.attributes.title, department: u.attributes.department,
+        password: samePw && !refused ? result.password || u.password : '', must_change: u.must_change, enabled: u.enabled, dn: result.dn });
+      setResult({ ...result, microsoft: r });
+    } catch (e) { setResult({ ...result, microsoft: { ok: false, address: '', error: (e as Error).message, licences: [], warnings: [] } }); } finally { setBusy(false); }
   };
   const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 };
   return (
@@ -135,8 +158,9 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
       {result ? (
         <>
           <Info intent="success" title="User created">{result.dn}</Info>
-          <PasswordReveal password={result.password} />
+          <PasswordReveal password={result.password} label={result.microsoft?.ok && !result.microsoft.password ? 'Temporary password, for AD and Microsoft 365' : undefined} />
           {!!result.warnings?.length && <Info intent="warning" title="Some group memberships failed">{result.warnings.join('; ')}</Info>}
+          {result.microsoft && <MsOutcome r={result.microsoft} onRetry={retryMs} busy={busy} />}
         </>
       ) : (
         <>
@@ -172,6 +196,22 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
             <Checkbox label="Password never expires" checked={u.password_never_expires} onChange={(_, d) => set('password_never_expires', !!d.checked)} />
           </div>
           <ObjectPicker label="Groups" types="group" multiple value={u.groups} onChange={(v) => set('groups', v)} />
+          {!!me.m365 && (
+            <>
+              <Text weight="semibold">Microsoft 365</Text>
+              <ErrorBar error={msOpts.error} />
+              {mo?.synced ? <Info>This Microsoft tenant is synced from AD, so the Microsoft account appears by itself after the next sync. Then assign its licence under Microsoft 365.</Info> : (
+                <Checkbox label="Also create a Microsoft 365 account with email" checked={ms} disabled={!mo} onChange={(_, d) => setMs(!!d.checked)} />
+              )}
+              {ms && mo && (
+                <>
+                  <MsFields o={mo} v={msV} onChange={setMsDraft} suggested={msSuggested} />
+                  <Checkbox label="Same temporary password as in AD" checked={samePw} onChange={(_, d) => setSamePw(!!d.checked)} />
+                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>The two accounts aren't linked: changing one password later doesn't change the other. The address also goes into the AD user's Email field.</Text>
+                </>
+              )}
+            </>
+          )}
           <ErrorBar error={error} />
         </>
       )}

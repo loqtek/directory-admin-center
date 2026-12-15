@@ -46,6 +46,7 @@ PERMISSIONS = [
     ("certs.request", "Certificates", "Request certificates", "Submit certificate requests for someone else to approve."),
     ("certs.issue", "Certificates", "Issue and revoke certificates", "Approve requests, issue, export and revoke certificates. A user certificate can be used to sign in as that user, so treat this like an administrator right."),
     ("certs.manage", "Certificates", "Manage certificate authorities", "Create, import, export and delete CAs, and publish them to the domain."),
+    ("m365.manage", "Microsoft 365", "Manage Microsoft 365 accounts", "See, create and change cloud accounts, assign licences, reset passwords and block sign-in, through the connected app."),
     ("snapshots.create", "Backup", "Take snapshots", ""),
     ("snapshots.restore", "Backup", "Restore from snapshots", "Also download, upload and delete snapshots."),
     ("backups.manage", "Backup", "Manage DC backups", "Run, schedule, download and delete full DC backups."),
@@ -58,7 +59,7 @@ BUILTIN = {
     "admin": {"name": "Admin", "description": "Everything, including console settings.", "permissions": ALL, "locked": True},
     "operator": {"name": "Operator", "description": "Manages Active Directory; no console settings, DC consoles or backups.",
                  "permissions": [p for p in ALL if p not in ("settings.manage", "dcs.manage", "dcs.add", "backups.manage", "domain.roles", "domain.suffixes",
-                                                             "snapshots.restore", "certs.issue", "certs.manage")]},
+                                                             "snapshots.restore", "certs.issue", "certs.manage", "m365.manage")]},
     "readonly": {"name": "Read-only", "description": "Can browse everything but change nothing.", "permissions": ["audit.view"]},
 }
 
@@ -69,6 +70,9 @@ RULES = [
     ("GET", r"^/api/snapshots/[^/]+/download", "snapshots.restore"),
     ("GET", r"^/api/dcbackups/[^/]+/download", "backups.manage"),
     ("GET", r"^/api/settings/audit", "audit.view"),
+    ("GET", r"^/api/settings/m365", "settings.manage"),
+    ("GET", r"^/api/m365/", "m365.manage"),
+    ("W", r"^/api/m365/", "m365.manage"),
     ("GET", r"^/api/live/(audit|failures)", "audit.view"),
     ("GET", r"^/api/live/(logs$|signin-log)", "dcs.manage"),
     ("W", r"^/api/live/signin-log", "dcs.manage"),

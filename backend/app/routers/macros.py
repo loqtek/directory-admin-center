@@ -12,9 +12,11 @@ from pydantic import BaseModel
 
 from .. import adutil, crypto, db
 from ..ldapconn import AD, LdapError
+from ..msgraph import GraphError
 from .. import permissions
 from ..sessions import ad_dep, audit, get as get_session
-from .objects import NewUser, create_user, set_enabled
+from .m365 import MsAccount, create_for_ad
+from .objects import NewUser, create_user, set_enabled, with_microsoft
 
 router = APIRouter(prefix="/api/macros", tags=["macros"])
 
@@ -299,17 +301,28 @@ def _onboard_plan(ad: AD, macro: dict, values: dict):
                    enabled=cfg.get("enabled", True), password_never_expires=cfg.get("password_never_expires", False),
                    attributes={k: v for k, v in attrs.items() if v not in ("", None) and not k.startswith("__")},
                    groups=groups)
-    return user, missing, conflicts
+    # the Microsoft 365 account, if the macro makes one: checked here, so a preview shows problems and nothing is half done
+    ms, ms_warnings, mc = None, [], cfg.get("m365") or {}
+    if mc.get("enabled"):
+        address = f"{render(mc.get('address') or '{givenName|lower|ascii}.{sn|lower|ascii}', ctx).strip()}@{mc.get('domain') or ''}"
+        ms = MsAccount(address=address, licences=mc.get("licences") or [], usageLocation=mc.get("usage_location") or "")
+        if not missing:
+            try:
+                ms_warnings = with_microsoft(ad, user, ms)
+            except GraphError as e:
+                conflicts.append(e.message)
+    return user, missing, conflicts, ms, ms_warnings
 
 
 def _run_onboard(ad: AD, macro: dict, body: RunIn):
-    user, missing, conflicts = _onboard_plan(ad, macro, body.values)
+    user, missing, conflicts, ms, ms_warnings = _onboard_plan(ad, macro, body.values)
     preview = {
         "dn": f"CN={adutil.escape_rdn(user.cn)},{user.parent}" if user.parent else "",
         "sAMAccountName": user.sAMAccountName, "userPrincipalName": user.userPrincipalName,
         "displayName": user.displayName, "givenName": user.givenName, "sn": user.sn,
         "attributes": user.attributes, "groups": user.groups, "enabled": user.enabled,
         "must_change": user.must_change, "password_mode": "prompt" if not user.generate_password else "generate",
+        "microsoft": {"address": ms.address, "warnings": ms_warnings} if ms else None,
     }
     if body.dry_run or missing or conflicts:
         return {"preview": preview, "missing": missing, "conflicts": conflicts, "done": False}
@@ -319,8 +332,12 @@ def _run_onboard(ad: AD, macro: dict, body: RunIn):
         audit(ad, "macro.onboard", user.sAMAccountName, False, {"macro": macro["name"], "error": e.message})
         raise
     audit(ad, "macro.onboard", dn, True, {"macro": macro["name"], "groups": user.groups, "warnings": warnings})
-    return {"preview": preview, "done": True, "dn": dn, "password": generated, "warnings": warnings,
-            "missing": [], "conflicts": []}
+    out = {"preview": preview, "done": True, "dn": dn, "password": generated, "warnings": warnings,
+           "missing": [], "conflicts": []}
+    if ms:
+        ms.password = generated or user.password
+        out["microsoft"] = create_for_ad(ad, ms, dn, ms_warnings)
+    return out
 
 
 # ------------------------------------------------------------------ offboarding
