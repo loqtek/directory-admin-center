@@ -404,6 +404,35 @@ export const HELP: Record<string, HelpEntry> = {
       ['Who can use it', 'Roles with **Manage Microsoft 365 accounts** (Settings > Roles), and administrators who sign in with their AD account.'],
     ],
   },
+  '/settings/dns': {
+    title: 'Settings · DNS',
+    intro: 'The DNS servers the container of this software uses for every lookup.',
+    sections: [
+      ['Which to enter', 'Usually the IP addresses of your domain controllers: they know every name in AD and pass other questions on. The servers are asked in order, and the next one is only tried when one doesn\'t answer at all.'],
+      ['Test and Save', '**Test** asks each server for the names the console needs, and changes nothing. **Save** runs the same test first and warns you if a DC can\'t be found.'],
+      ['Docker\'s DNS', 'With **Ask Docker\'s DNS if none of these answers**, the console can still look things up when your DNS servers are down.'],
+    ],
+  },
+  '/settings/alerts': {
+    title: 'Settings · Alerts & email',
+    intro: 'What the console watches in the background, and who hears about it.',
+    sections: [
+      ['Bell and email', 'Each alert can go to the bell in the header, by email, or both. Dismissing something in the bell hides it for you only.'],
+      ['Problems and events', 'A problem, like a DC that doesn\'t answer, stays open until it\'s over and is then marked as resolved. Events that follow each other within 15 minutes become one entry.'],
+      ['Custom alerts', 'Look for your own text in console actions, AD changes or a Samba DC\'s log. **What would it have caught?** tries the text on recent entries. AD doesn\'t record who made a change, so only console actions come with a name.'],
+      ['Email', 'The first alert goes out right away. What follows waits and is sent together, so a big problem doesn\'t fill your inbox.'],
+      ['Service account', 'Needed to see inside AD when nobody is signed in: lockouts, group changes, new users and replication.'],
+    ],
+  },
+  '/settings/reset': {
+    title: 'Settings · Reset',
+    intro: 'Clear what this software stores, or start over. Your AD and domain controllers are never touched.',
+    sections: [
+      ['Clear stored data', 'Removes one kind of data and leaves the rest. Clearing the audit log leaves one line that says who did it.'],
+      ['Factory reset', 'Erases everything stored here, including DC entries, passwords, CA keys and backups, and makes a new HTTPS certificate. You then sign in as admin / admin, like after the first install.'],
+      ['Docker settings', 'DCs and the administrator set through AD_DCS and LOCAL_ADMIN_USER come back after a reset, because they\'re part of the container, not of the stored data.'],
+    ],
+  },
   '/settings/certificate': {
     title: 'Settings · Certificate',
     intro: 'The HTTPS certificate of this console.',

@@ -10,6 +10,8 @@ import type { Role } from '../components/RolesSettings.tsx';
 import type { DcConfig } from '../types.ts';
 import TlsSettings from '../components/TlsSettings.tsx';
 import OidcSettings from '../components/OidcSettings.tsx';
+import AlertsSettings from '../components/AlertsSettings.tsx';
+import { DnsSettings, ResetSettings } from '../components/SystemSettings.tsx';
 import M365Settings from '../components/M365Settings.tsx';
 import RolesSettings from '../components/RolesSettings.tsx';
 import { useAuth } from '../App.tsx';
@@ -227,7 +229,7 @@ export default function Settings() {
   if (!(me.permissions || []).includes('settings.manage')) return <Page title="Settings"><Info intent="warning">Only administrators can change settings.</Info></Page>;
   return (
     <Page title="Settings">
-      <TabList selectedValue={tab} onTabSelect={(_, d) => nav(`/settings/${d.value}`)}>
+      <TabList selectedValue={tab} onTabSelect={(_, d) => nav(`/settings/${d.value}`)} style={{ flexWrap: 'wrap' }}>
         <Tab value="dcs">Domain controllers</Tab>
         <Tab value="service-account">Service account</Tab>
         <Tab value="local-users">Local users</Tab>
@@ -236,11 +238,17 @@ export default function Settings() {
         <Tab value="sso">Single sign-on</Tab>
         <Tab value="microsoft">Microsoft 365</Tab>
         <Tab value="certificate">Certificate</Tab>
+        <Tab value="dns">DNS</Tab>
+        <Tab value="alerts">Alerts &amp; email</Tab>
+        <Tab value="reset">Reset</Tab>
       </TabList>
       <Routes>
         <Route path="roles" element={<RolesSettings />} />
         <Route path="sso" element={<OidcSettings />} />
         <Route path="microsoft" element={<M365Settings />} />
+        <Route path="dns" element={<DnsSettings />} />
+        <Route path="alerts" element={<AlertsSettings />} />
+        <Route path="reset" element={<ResetSettings />} />
         <Route path="certificate" element={<TlsSettings />} />
         <Route path="service-account" element={<ServiceAccount />} />
         <Route path="local-users" element={<LocalUsers />} />

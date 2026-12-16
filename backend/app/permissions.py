@@ -70,7 +70,8 @@ RULES = [
     ("GET", r"^/api/snapshots/[^/]+/download", "snapshots.restore"),
     ("GET", r"^/api/dcbackups/[^/]+/download", "backups.manage"),
     ("GET", r"^/api/settings/audit", "audit.view"),
-    ("GET", r"^/api/settings/m365", "settings.manage"),
+    ("GET", r"^/api/settings/(m365|dns|data|alerts)", "settings.manage"),
+    ("W", r"^/api/notifications/", None),  # marks them read or hides them, for that person only
     ("GET", r"^/api/m365/", "m365.manage"),
     ("W", r"^/api/m365/", "m365.manage"),
     ("GET", r"^/api/live/(audit|failures)", "audit.view"),

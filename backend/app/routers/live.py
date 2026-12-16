@@ -340,7 +340,7 @@ class Tail:
         self.seq = 0
         self.error = None
         self.alive = True
-        self.polled = time.time()
+        self.polled = self.started = time.time()
         self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True, name=f"tail-{dc['id']}-{source}").start()
 

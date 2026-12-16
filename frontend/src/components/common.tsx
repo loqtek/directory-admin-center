@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   Button, Checkbox, Combobox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle,
   Field, Input, MessageBar, MessageBarBody, MessageBarTitle, Option, Spinner, Table, TableBody, TableCell,
-  TableHeader, TableHeaderCell, TableRow, Text, Toast, ToastBody, ToastTitle, Toaster, Toolbar, ToolbarButton,
+  TableHeader, TableHeaderCell, TableRow, Text, Toast, ToastBody, ToastTitle, ToastTrigger, Toaster, Toolbar, ToolbarButton,
   ToolbarDivider, Tag, TagGroup, makeStyles, tokens, useId, useToastController, Tooltip, Badge, Dropdown,
   OverlayDrawer, DrawerHeader, DrawerHeaderTitle, DrawerBody,
 } from '@fluentui/react-components';
@@ -190,15 +190,20 @@ interface UiApi {
 
 const UiContext = createContext<UiApi | null>(null);
 
+function CloseToast() {
+  return <ToastTrigger><Button size="small" appearance="transparent" icon={<DismissRegular />} aria-label="Close" /></ToastTrigger>;
+}
+
 export function UiProvider({ children }: Children) {
   const toasterId = useId('toaster');
   const { dispatchToast } = useToastController(toasterId);
   const [confirmState, setConfirmState] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
 
   const notify = useMemo<Notify>(() => ({
-    success: (title, body) => dispatchToast(<Toast><ToastTitle>{title}</ToastTitle>{body && <ToastBody>{body}</ToastBody>}</Toast>, { intent: 'success' }),
-    error: (err, title = 'Error') => dispatchToast(<Toast><ToastTitle>{title}</ToastTitle><ToastBody><span style={{ whiteSpace: 'pre-wrap' }}>{errorText(err)}</span></ToastBody></Toast>, { intent: 'error', timeout: 8000 }),
-    info: (title, body) => dispatchToast(<Toast><ToastTitle>{title}</ToastTitle>{body && <ToastBody>{body}</ToastBody>}</Toast>, { intent: 'info' }),
+    // every one has an X, so nobody has to wait for it to go away
+    success: (title, body) => dispatchToast(<Toast><ToastTitle action={<CloseToast />}>{title}</ToastTitle>{body && <ToastBody>{body}</ToastBody>}</Toast>, { intent: 'success' }),
+    error: (err, title = 'Error') => dispatchToast(<Toast><ToastTitle action={<CloseToast />}>{title}</ToastTitle><ToastBody><span style={{ whiteSpace: 'pre-wrap' }}>{errorText(err)}</span></ToastBody></Toast>, { intent: 'error', timeout: 8000 }),
+    info: (title, body) => dispatchToast(<Toast><ToastTitle action={<CloseToast />}>{title}</ToastTitle>{body && <ToastBody>{body}</ToastBody>}</Toast>, { intent: 'info' }),
   }), [dispatchToast]);
 
   const confirm = useCallback((opts: ConfirmOptions) => new Promise<boolean>((resolve) => setConfirmState({ ...opts, resolve })), []);

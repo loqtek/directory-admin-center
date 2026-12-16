@@ -1,6 +1,26 @@
 #!/bin/sh
 set -e
 
+# Started as root only for this block: Docker owns /etc/resolv.conf, and Settings > DNS has to be able to change it.
+# Everything else, including the certificate below, runs as the unprivileged user "dac".
+if [ "$(id -u)" = 0 ]; then
+  if ! grep -q "Directory Admin Center" /etc/resolv.conf 2>/dev/null; then
+    cp /etc/resolv.conf /etc/resolv.conf.docker 2>/dev/null || true   # Docker's own settings, to go back to
+  fi
+  chown dac /etc/resolv.conf 2>/dev/null || true
+  export HOME=/app
+  exec setpriv --reuid=dac --regid=dac --init-groups --no-new-privs "$0" "$@"
+fi
+
+DATA_DIR="${DATA_DIR:-/data}"
+
+# Settings > Reset asked for a factory reset. The marker goes last, so an interrupted reset finishes at the next start.
+if [ -f "$DATA_DIR/.factory-reset" ]; then
+  echo "Factory reset: deleting everything in $DATA_DIR"
+  find "$DATA_DIR" -mindepth 1 ! -path "$DATA_DIR/.factory-reset" -delete
+  rm -f "$DATA_DIR/.factory-reset"
+fi
+
 CERT_DIR="${CERT_DIR:-/data/certs}"
 mkdir -p "$CERT_DIR"
 

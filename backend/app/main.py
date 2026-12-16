@@ -8,10 +8,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, crypto, db, dcstore, sessions, tlsrt
+from . import alerts, config, crypto, db, dcstore, dnsconf, sessions, tlsrt
 from .ldapconn import LdapError
 from .remote import RemoteError
-from .routers import auth, custommacros, groupbulk, gppmacros, ldapscert, live, m365, pkistore, setup, stale, swdeploy, dcadmin, dcbackup, dcjoin, dcremove, sysvolrepl, directory, domain, gpo, macros, objects, oidc, replication, roles, settings, snapshots, sysvolsync, tls
+from .routers import auth, custommacros, groupbulk, gppmacros, ldapscert, live, m365, notifications, system, pkistore, setup, stale, swdeploy, dcadmin, dcbackup, dcjoin, dcremove, sysvolrepl, directory, domain, gpo, macros, objects, oidc, replication, roles, settings, snapshots, sysvolsync, tls
 
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -70,6 +70,9 @@ for r in (auth.router, setup.router, ldapscert.router, pkistore.router, pkistore
     app.include_router(r)
 app.include_router(m365.router)
 app.include_router(m365.settings_router)
+app.include_router(notifications.router)
+app.include_router(notifications.settings_router)
+app.include_router(system.router)
 
 
 @app.get("/api/health")
@@ -79,6 +82,7 @@ def health():
 
 def startup():
     db.conn()
+    dnsconf.apply()  # a new container starts with Docker's DNS again
     dcstore.bootstrap_from_env()
     macros.seed()
     user = os.environ.get("LOCAL_ADMIN_USER", "").strip().lower()
@@ -96,6 +100,7 @@ def startup():
     threading.Thread(target=purge_loop, daemon=True).start()
     tlsrt.start_maintenance()
     dcbackup.start_scheduler()
+    alerts.start()
 
 
 # ---- single page app

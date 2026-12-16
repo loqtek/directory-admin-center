@@ -12,6 +12,7 @@ import {
 } from '@fluentui/react-icons';
 import { useAuth } from '../App.tsx';
 import { api } from '../api.ts';
+import Bell from './Bell.tsx';
 import { setUpnSuffixCache, useUi } from './common.tsx';
 import { EditQuickActions, useQuickActions } from './QuickActions.tsx';
 import type { DcConfig, DirObject, ThemeMode } from '../types.ts';
@@ -207,6 +208,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <NavLink to="/" className={s.appName}>Directory Admin Center</NavLink>
         <div className={s.search}><GlobalSearch /></div>
         <DcSwitcher />
+        <Bell className={s.headerBtn} />
         <Menu>
           <MenuTrigger>
             <Button appearance="transparent" className={s.headerBtn} aria-label="Account">

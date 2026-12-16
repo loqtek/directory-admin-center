@@ -19,7 +19,7 @@ COPY backend/entrypoint.sh /entrypoint.sh
 COPY --from=ui /ui/dist ./static
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
     && useradd -r -u 10001 -d /app dac && mkdir -p /data && chown dac /data
-USER dac
+# entrypoint.sh starts as root only to hand /etc/resolv.conf to dac, then drops to dac for good
 VOLUME /data
 EXPOSE 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \

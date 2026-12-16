@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS audit (
     success INTEGER NOT NULL, details TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+-- email: 0 no, 1 to send, 2 sent, 3 'resolved' to send, 4 'resolved' sent. needs: permission to see it in the bell.
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, rule TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, severity TEXT NOT NULL,
+    title TEXT NOT NULL, detail TEXT NOT NULL, link TEXT NOT NULL, needs TEXT NOT NULL, ts REAL NOT NULL, last_ts REAL NOT NULL,
+    count INTEGER NOT NULL, resolved REAL, bell INTEGER NOT NULL, email INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notif_dismissed (actor TEXT NOT NULL, nid INTEGER NOT NULL, PRIMARY KEY (actor, nid));
+CREATE TABLE IF NOT EXISTS notif_seen (actor TEXT PRIMARY KEY, ts REAL NOT NULL);
 """
 
 
