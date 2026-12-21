@@ -12,6 +12,7 @@ import TlsSettings from '../components/TlsSettings.tsx';
 import OidcSettings from '../components/OidcSettings.tsx';
 import AlertsSettings from '../components/AlertsSettings.tsx';
 import { DnsSettings, ResetSettings } from '../components/SystemSettings.tsx';
+import { TwoStepSettings } from '../components/TwoStep.tsx';
 import M365Settings from '../components/M365Settings.tsx';
 import RolesSettings from '../components/RolesSettings.tsx';
 import { useAuth } from '../App.tsx';
@@ -252,7 +253,7 @@ export default function Settings() {
         <Route path="certificate" element={<TlsSettings />} />
         <Route path="service-account" element={<ServiceAccount />} />
         <Route path="local-users" element={<LocalUsers />} />
-        <Route path="access" element={<div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}><SigninDefaults /><Access /></div>} />
+        <Route path="access" element={<div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}><TwoStepSettings /><SigninDefaults /><Access /></div>} />
         <Route path="*" element={<DcSettings />} />
       </Routes>
     </Page>

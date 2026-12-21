@@ -5,6 +5,7 @@ import {
 import { api } from '../api.ts';
 import type { CardProps } from '@fluentui/react-components';
 import { ErrorBar, Info } from '../components/common.tsx';
+import { CodeField } from '../components/TwoStep.tsx';
 import type { Me } from '../types.ts';
 
 const useStyles = makeStyles({
@@ -46,6 +47,9 @@ export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [advanced, setAdvanced] = useState(false);
+  // the password was right, and this account also needs a code
+  const [ticket, setTicket] = useState('');
+  const [code, setCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [ssoError] = useState(() => {
     const e = new URLSearchParams(window.location.search).get('oidc_error');
@@ -66,11 +70,15 @@ export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      const me = await api.post<Me>('/api/auth/login', form);
+      const me = await api.post<Me>(ticket ? '/api/auth/totp' : '/api/auth/login', ticket ? { ticket, code } : form, { noAuthRedirect: true });
+      if (me.totp_needed) { setTicket(me.ticket); setCode(''); return; }
       // remember where this browser actually signed in (an explicit user@domain may have overridden the picker)
       if (form.dc_id) localStorage.setItem('adac.dc', String(me.dc?.id ?? form.dc_id)); else localStorage.removeItem('adac.dc');
       onLogin(me);
-    } catch (err) { setError(err); } finally { setBusy(false); }
+    } catch (err) {
+      setError(err); setCode('');
+      if ((err as { status?: number }).status === 410) setTicket('');
+    } finally { setBusy(false); }
   };
 
   const Brand = (
@@ -81,6 +89,25 @@ export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
   );
 
   if (!info) return <div className={s.bg}>{error ? <ErrorBar error={error} /> : <Spinner />}</div>;
+
+  if (ticket) {
+    return (
+      <div className={s.bg}>
+        <FormCard className={s.card} as="form" onSubmit={submit}>
+          {Brand}
+          <h1 className={s.title}>Enter your code</h1>
+          <Text>Open your authenticator app and enter the code for Directory Admin Center.</Text>
+          <CodeField any value={code} onChange={setCode} hint="Lost your phone? Enter one of your recovery codes instead" />
+          <ErrorBar error={error} title="Sign-in failed" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Link onClick={() => { setTicket(''); setError(null); setForm({ ...form, password: '' }); }}>Back</Link>
+            <div style={{ flex: 1 }} />
+            <Button appearance="primary" type="submit" disabled={busy || code.replace(/[\s-]/g, '').length < 6}>{busy ? 'Checking…' : 'Sign in'}</Button>
+          </div>
+        </FormCard>
+      </div>
+    );
+  }
 
   const def = info.default_dc;
   const defLabel = def ? `Default: ${def.domain} (${def.name})${info.route_by_upn ? ', or from user@domain' : ''}` : 'Default';

@@ -7,6 +7,7 @@ import { ErrorBar, Info, KeyValues, SimpleDialog, TextField, useUi } from '../co
 import { CheckList, FsFix, LiveLog, StepOutput, useJob } from './ReplicationSetup.tsx';
 import type { CheckItem, JobResult, ServerPreflight } from './ReplicationSetup.tsx';
 import type { CertInfo, Me } from '../types.ts';
+import { SetupTotp } from '../components/TwoStep.tsx';
 import { fmtDate } from '../util.ts';
 
 const useStyles = makeStyles({
@@ -69,6 +70,18 @@ export function ChangePassword() {
         <ErrorBar error={error} title="Couldn't change it" />
         <div><Button appearance="primary" type="submit" disabled={busy || !v.current || v.new.length < 10 || v.new !== v.again}>{busy ? 'Saving…' : 'Set password'}</Button></div>
       </form>
+    </Frame>
+  );
+}
+
+// ------------------------------------------------------------------ two-step sign-in is required, and not set up yet
+export function RequireTotp() {
+  const s = useStyles();
+  return (
+    <Frame>
+      <h1 className={s.title}>Set up two-step sign-in</h1>
+      <Text>This console asks everyone for a code from an authenticator app as well as their password. You only set this up once.</Text>
+      <SetupTotp forced onDone={() => { /* the new session state takes over */ }} />
     </Frame>
   );
 }

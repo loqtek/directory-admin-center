@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .. import crypto, db, dcstore, permissions
+from .. import crypto, db, dcstore, permissions, sessions, totp
 from ..ldapconn import LdapError, connect, invalidate_info, probe
 from ..sessions import audit, get as get_session, require_admin, service_account
 
@@ -198,6 +198,8 @@ def save_local_user(body: LocalUserIn, request: Request):
         db.execute("INSERT INTO local_users(username, password_hash, role, display_name, disabled, created) VALUES(?,?,?,?,?,?)",
                    (name, crypto.hash_password(body.password), body.role, body.display_name, 1 if body.disabled else 0,
                     time.time()))
+    if body.disabled or (existing and (body.password or existing[0]["role"] != body.role)):
+        sessions.destroy_user(name, keep=s.id)  # what they were signed in with no longer counts
     audit(s, "settings.local_user_save", name, True, {"role": body.role, "disabled": body.disabled})
     return {"ok": True}
 
@@ -206,6 +208,8 @@ def save_local_user(body: LocalUserIn, request: Request):
 def delete_local_user(username: str, request: Request):
     s = _admin(request)
     db.execute("DELETE FROM local_users WHERE username=?", (username.lower(),))
+    totp.disable(f"local:{username.lower()}")
+    sessions.destroy_user(username.lower())
     audit(s, "settings.local_user_delete", username, True)
     return {"ok": True}
 
@@ -248,6 +252,41 @@ def helper_script(request: Request, user: str = "adac"):
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
         raise HTTPException(400, "A Linux user name: lower case letters, digits, - and _")
     return {"user": user, "script": setup_script(user)}
+
+
+# ------------------------------------------------------------------ two-step sign-in
+@router.get("/totp")
+def totp_settings(request: Request):
+    _admin(request)
+    return {"required": totp.required(), "accounts": totp.listing()}
+
+
+class TotpIn(BaseModel):
+    required: bool
+
+
+@router.put("/totp")
+def set_totp(body: TotpIn, request: Request):
+    s = _admin(request)
+    db.set_setting("totp_required", body.required)
+    audit(s, "settings.totp", "required" if body.required else "optional", True)
+    return {"ok": True}
+
+
+class TotpResetIn(BaseModel):
+    key: str
+
+
+@router.post("/totp/reset")
+def reset_totp(body: TotpResetIn, request: Request):
+    """Someone lost their phone: they sign in with just their password again (and set it up anew if it's required)."""
+    s = _admin(request)
+    row = totp.get(body.key)
+    if not row:
+        raise HTTPException(404, "This account has no two-step sign-in")
+    totp.disable(body.key)
+    audit(s, "auth.totp_reset", row["name"], True)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ sign-in page

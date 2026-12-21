@@ -23,7 +23,7 @@ import Settings from './pages/Settings.tsx';
 import Certificates from './pages/Certificates.tsx';
 import Live from './pages/Live.tsx';
 import Microsoft from './pages/Microsoft.tsx';
-import FirstRun, { ChangePassword } from './pages/FirstRun.tsx';
+import FirstRun, { ChangePassword, RequireTotp } from './pages/FirstRun.tsx';
 import type { AuthState, Me, Theme, ThemeMode } from './types.ts';
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -77,7 +77,7 @@ export default function App() {
           <Login onLogin={(m) => { setCsrf(m.csrf); setMe(m); }} />
         ) : (
         <AuthContext.Provider value={{ me, setMe, refresh, logout, theme }}>
-          {me.must_change_password ? <ChangePassword /> : me.needs_setup && (me.permissions || []).includes('settings.manage') ? <FirstRun /> : (
+          {me.must_change_password ? <ChangePassword /> : me.must_setup_totp ? <RequireTotp /> : me.needs_setup && (me.permissions || []).includes('settings.manage') ? <FirstRun /> : (
             <PageErrorBoundary>
             <Shell>
               <Guarded>

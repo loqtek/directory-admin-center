@@ -8,11 +8,12 @@ import {
   HomeRegular, PersonRegular, PeopleRegular, DesktopRegular, FolderRegular, DatabaseRegular,
   FlashRegular, BuildingRegular, GlobeRegular, DocumentRegular, ServerRegular, HistoryRegular,
   SettingsRegular, NavigationRegular, SignOutRegular, SearchRegular, ChevronDownRegular, ChevronRightRegular,
-  PulseRegular, CertificateRegular, CloudRegular, GridDotsRegular, WeatherMoonRegular, ArrowRepeatAllRegular,
+  PulseRegular, CertificateRegular, CloudRegular, PhoneLaptopRegular, GridDotsRegular, WeatherMoonRegular, ArrowRepeatAllRegular,
 } from '@fluentui/react-icons';
 import { useAuth } from '../App.tsx';
 import { api } from '../api.ts';
 import Bell from './Bell.tsx';
+import { TwoStepDialog } from './TwoStep.tsx';
 import { setUpnSuffixCache, useUi } from './common.tsx';
 import { EditQuickActions, useQuickActions } from './QuickActions.tsx';
 import type { DcConfig, DirObject, ThemeMode } from '../types.ts';
@@ -201,6 +202,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 900);
   const nav = useNavigate();
   const quick = useQuickActions();
+  const [twoStep, setTwoStep] = useState(false);
   return (
     <div className={s.root}>
       <header className={s.header}>
@@ -231,10 +233,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <MenuItemRadio name="theme" value="dark">Dark</MenuItemRadio>
               </MenuGroup>
               <MenuDivider />
+              {me.kind !== 'oidc' && <MenuItem icon={<PhoneLaptopRegular />} onClick={() => setTwoStep(true)}>Two-step sign-in{me.totp ? ' (on)' : '…'}</MenuItem>}
               <MenuItem icon={<SignOutRegular />} onClick={logout}>Sign out</MenuItem>
             </MenuList>
           </MenuPopover>
         </Menu>
+        {twoStep && <TwoStepDialog onClose={() => setTwoStep(false)} />}
       </header>
       <div className={s.body}>
         <nav className={s.nav} style={{ width: collapsed ? 52 : 248 }}>

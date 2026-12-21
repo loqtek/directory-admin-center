@@ -97,6 +97,10 @@ export interface Me {
   dc?: DcConfig;
   permissions: string[];
   must_change_password?: boolean;
+  /** Two-step sign-in is required here and this person still has to set it up. */
+  must_setup_totp?: boolean;
+  /** This person uses two-step sign-in. */
+  totp?: boolean;
   needs_setup?: boolean;
   /** A Microsoft 365 tenant is connected and this person may manage its accounts. */
   m365?: boolean;

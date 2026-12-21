@@ -79,7 +79,7 @@ function upload<T = any>(url: string, file: Blob, onProgress?: (fraction: number
 export const api = {
   upload,
   get: <T = any>(url: string, params?: Params, opts?: RequestOptions) => request<T>('GET', url + q(params), undefined, opts),
-  post: <T = any>(url: string, body?: unknown) => request<T>('POST', url, body ?? {}),
+  post: <T = any>(url: string, body?: unknown, opts?: RequestOptions) => request<T>('POST', url, body ?? {}, opts),
   put: <T = any>(url: string, body?: unknown) => request<T>('PUT', url, body ?? {}),
   patch: <T = any>(url: string, body?: unknown) => request<T>('PATCH', url, body ?? {}),
   del: <T = any>(url: string, params?: Params) => request<T>('DELETE', url + q(params)),

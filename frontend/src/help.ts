@@ -368,6 +368,7 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Settings · Sign-in',
     intro: 'Where people sign in and who may sign in.',
     sections: [
+      ['Two-step sign-in', 'Everyone turns it on for themselves from the account menu at the top right, unless you make it **required**. It works with any authenticator app. If someone loses their phone, a recovery code gets them in, or you remove it here with **Lost phone**. If nobody can get in any more, run `docker exec -it ad-admin-center python -m app.totp reset NAME` on the Docker host.'],
       ['Default domain controller', 'Used when nobody chooses. If it is down, other DCs of the same domain are tried.'],
       ['Choice on the sign-in page', 'Under "Sign-in options", always visible, or hidden. A browser remembers the last DC it signed in to. Typing user@domain or DOMAIN\\user sends the sign-in to that domain automatically (if enabled).'],
       ['Who can sign in', 'Domain Admins, Enterprise Admins and Administrators always can. Add delegated admin groups here; AD permissions still decide what each person can change.'],

@@ -72,6 +72,7 @@ A self-hosted web console for Active Directory (Samba AD DC or Windows Server). 
   - Daily schedule with retention, plus optional scheduled configuration snapshots through the service account.
   - The page includes restore instructions.
 - **Roles** (Settings > Roles). Define what local and SSO users may change from about 30 permissions (e.g. a Helpdesk role that can only reset passwords, unlock accounts and edit group members). They're enforced on the server for every request, and anything unmapped is denied by default. AD sign-ins remain governed by AD's own permissions.
+- **Two-step sign-in** (account menu; policy in Settings > Sign-in). TOTP codes from any authenticator app for AD and local accounts, optional or required, with one-time recovery codes. Each code works once, and secrets are stored encrypted. If the last administrator is locked out: `docker exec -it ad-admin-center python -m app.totp list`, then `... app.totp reset NAME`.
 - **Single sign-on** (Settings > Single sign-on). OpenID Connect (authentik, Keycloak, Entra ID, Okta…) with PKCE and full ID-token validation; console roles come from the groups claim. SSO users manage AD through the service account (the provider doesn't share AD passwords), and are audited by name.
 - **Replication** (left nav).
   - **Status:** every DC's inbound replication per partner and partition, read live over LDAP (`repsFrom`) as you, with no SSH. Shows last success, failures and the last error, like `repadmin /showrepl` across all DCs.

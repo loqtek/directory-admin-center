@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS notifications (
     count INTEGER NOT NULL, resolved REAL, bell INTEGER NOT NULL, email INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS notif_dismissed (actor TEXT NOT NULL, nid INTEGER NOT NULL, PRIMARY KEY (actor, nid));
+CREATE TABLE IF NOT EXISTS totp (
+    key TEXT PRIMARY KEY, name TEXT NOT NULL, secret TEXT NOT NULL, last_counter INTEGER NOT NULL, recovery TEXT NOT NULL,
+    created REAL NOT NULL, used REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notif_seen (actor TEXT PRIMARY KEY, ts REAL NOT NULL);
 """
 

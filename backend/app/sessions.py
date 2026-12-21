@@ -27,6 +27,9 @@ class Session:
     dn: str = ""
     upn: str = ""
     must_change: bool = False  # local user who has to set a new password before doing anything else
+    totp_key: str = ""          # whose two-step sign-in this is (see totp.py); empty for single sign-on
+    must_totp: bool = False    # two-step sign-in is required, and still has to be set up
+    totp_new: str = ""          # a secret that was shown, but not confirmed with a code yet
     csrf: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     created: float = field(default_factory=time.time)
     last_seen: float = field(default_factory=time.time)
@@ -86,6 +89,8 @@ def get(request: Request) -> Session:
             raise HTTPException(403, "CSRF token missing or invalid")
     if s.must_change and request.url.path not in ("/api/auth/me", "/api/auth/password"):
         raise HTTPException(403, "Set a new password first")
+    if s.must_totp and request.url.path not in ("/api/auth/me", "/api/auth/password", "/api/auth/totp/setup", "/api/auth/totp/enable"):
+        raise HTTPException(403, "Set up two-step sign-in first")
     from . import permissions
     permissions.check(s, request.method, request.url.path)
     if request.headers.get("x-background") != "1":  # a page refreshing itself isn't someone being there
