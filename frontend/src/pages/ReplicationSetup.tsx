@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { DockerServer, WhereChoice } from '../components/DockerDc.tsx';
+import type { PreparedDc } from '../components/DockerDc.tsx';
 import { useNavigate } from 'react-router-dom';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Radio, RadioGroup, Spinner, Text, Textarea, Tooltip, tokens } from '@fluentui/react-components';
 import {
@@ -74,6 +76,8 @@ export interface ServerFacts {
 
 /** Read-only checks before a job changes a server. */
 export interface ServerPreflight {
+  /** The key was read inside the container itself, so nobody has to compare it. */
+  known_key?: boolean;
   ok: boolean;
   checks: CheckItem[];
   facts: ServerFacts;
@@ -707,6 +711,9 @@ export function AddDomainController() {
   const [jobId, setJobId] = useState<string | null>(null);
   const [log, setLog] = useState<CheckItem | null>(null);
   const [showLog, setShowLog] = useState(true);
+  const [docker, setDocker] = useState(false);
+  const [box, setBox] = useState<PreparedDc | null>(null); // the container to use instead of a server
+  const useBox = (p: PreparedDc | null) => { setBox(p); setPre(null); setKeyOk(false); };
   const [connecting, setConnecting] = useState<string | null>(null); // host to connect to without installing anything
   const { me } = useAuth();
   const canConnect = (me.permissions || []).includes('settings.manage');
@@ -721,17 +728,17 @@ export function AddDomainController() {
   }, [jobsQ.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const o = opts.data;
-  const body = () => ({ ...v, port: Number(v.port) || 22, via: v.via || o?.via || '', site: v.site || '' });
+  const body = () => ({ ...v, port: Number(v.port) || 22, via: v.via || o?.via || '', site: v.site || '', ...(docker ? { host: box?.host || '', prepared: box?.prepared || '' } : {}) });
 
   const check = async () => {
     setChecking(true); setPre(null); setKeyOk(false);
-    try { setPre(await api.post<ServerPreflight>('/api/replication/new-dc/preflight', body())); } catch (e) { notify.error(e); } finally { setChecking(false); }
+    try { const r = await api.post<ServerPreflight>('/api/replication/new-dc/preflight', body()); setPre(r); setKeyOk(!!r.known_key); } catch (e) { notify.error(e); } finally { setChecking(false); }
   };
   const start = async () => {
     if (!pre) return;
     const f = pre.facts;
     if (!(await confirm({ title: `Add ${f.name} as a domain controller`,
-      message: `${v.host} will be joined to ${f.domain} as domain controller ${f.name} (${f.new_fqdn}) in site ${f.site}, through ${f.via}, signed in as ${o?.join_as}.\n\n`
+      message: `${docker ? box?.container : v.host} will be joined to ${f.domain} as domain controller ${f.name} (${f.new_fqdn}) in site ${f.site}, through ${f.via}, signed in as ${o?.join_as}.\n\n`
         + 'Its smb.conf, krb5.conf and resolv.conf are backed up and replaced, and the file-server services are replaced by the AD DC service. '
         + 'Once joined, it holds a full copy of the directory, including password hashes.' }))) return;
     try {
@@ -745,7 +752,7 @@ export function AddDomainController() {
     return (
       <Page title="Add a domain controller" description={job?.title || 'Starting…'}
         commands={[
-          done && { label: 'Add another', icon: <ServerRegular />, onClick: () => { setJobId(null); setPre(null); setV(EMPTY); jobsQ.reload(); } },
+          done && { label: 'Add another', icon: <ServerRegular />, onClick: () => { setJobId(null); setPre(null); setV(EMPTY); setBox(null); jobsQ.reload(); } },
           { label: showLog ? 'Hide live log' : 'Show live log', icon: <WindowConsoleRegular />, onClick: () => setShowLog(!showLog) },
         ]}>
         {!job && <Loading label="Starting…" />}
@@ -775,9 +782,10 @@ export function AddDomainController() {
   const fails = (pre?.checks || []).filter((c) => c.state === 'fail').length;
   return (
     <Page title="Add a domain controller"
-      description="Turns a Linux server into an additional Samba domain controller of this domain. The console does the one-time setup over SSH; from then on the new DC replicates with the others by itself.">
+      description="Turns a Linux server, or a Docker container, into an additional Samba domain controller of this domain. The console does the one-time setup over SSH; from then on the new DC replicates with the others by itself.">
       <ErrorBar error={opts.error} />
-      {o && (
+      <WhereChoice docker={docker} onChange={(d) => { setDocker(d); setPre(null); setKeyOk(false); }} />
+      {o && !docker && (
         <Info title="What you need">
           A fresh Debian or Ubuntu server (or any Linux with Samba AD DC installed) that the console can reach over SSH as root or with passwordless sudo,
           with a host name that will become the DC's name. It must be able to reach your DCs on ports 53, 88, 135, 389, 445 and 49152-65535.
@@ -791,7 +799,8 @@ export function AddDomainController() {
       )}
       {connecting !== null && <ConnectDcDialog initialHost={connecting} onClose={() => setConnecting(null)}
         onConnected={(d) => { setConnecting(null); notify.success(`${d.name} connected`); navigate('/dcs'); }} />}
-      <ProxmoxNotes />
+      {docker && <Card><CardHeader header={<Text weight="semibold">1. The container</Text>} /><DockerServer value={box} onReady={useBox} /></Card>}
+      {!docker && <><ProxmoxNotes />
       <Card>
         <CardHeader header={<Text weight="semibold">1. The server</Text>} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
@@ -812,8 +821,8 @@ export function AddDomainController() {
             </div>
           )}
         <Checkbox label="Run commands with sudo (the user isn't root)" checked={v.sudo} onChange={(_, d) => set('sudo')(!!d.checked)} />
-      </Card>
-      <Card>
+      </Card></>}
+      {(!docker || box) && <><Card>
         <CardHeader header={<Text weight="semibold">2. How it joins</Text>} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
           <TextField label="Join through this DC" value={v.via} onChange={set('via')} placeholder={o?.via} hint="It gets the first copy of the directory from here" />
@@ -822,14 +831,14 @@ export function AddDomainController() {
           <TextField label="DNS forwarder" value={v.dns_forwarder} onChange={set('dns_forwarder')} placeholder="The server's current DNS server"
             hint="Where its DNS sends names outside the domain" />
         </div>
-        <Checkbox label="Install Samba if it's missing (Debian / Ubuntu, with apt)" checked={v.install_packages} onChange={(_, d) => set('install_packages')(!!d.checked)} />
+        {!docker && <Checkbox label="Install Samba if it's missing (Debian / Ubuntu, with apt)" checked={v.install_packages} onChange={(_, d) => set('install_packages')(!!d.checked)} />}
         <Checkbox label="Set up SYSVOL replication on it (pulls Group Policy files from the PDC emulator on its own schedule)" checked={v.sysvol_replication} onChange={(_, d) => set('sysvol_replication')(!!d.checked)} />
       </Card>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <Button appearance={pre?.ok ? 'secondary' : 'primary'} icon={checking ? <Spinner size="extra-tiny" /> : <ShieldKeyholeRegular />} disabled={!v.host || checking} onClick={check}>
-          {checking ? 'Checking the server…' : pre ? 'Check again' : 'Check the server'}</Button>
+        <Button appearance={pre?.ok ? 'secondary' : 'primary'} icon={checking ? <Spinner size="extra-tiny" /> : <ShieldKeyholeRegular />} disabled={(docker ? !box : !v.host) || checking} onClick={check}>
+          {checking ? 'Checking…' : pre ? 'Check again' : docker ? 'Check the container' : 'Check the server'}</Button>
         {pre?.ok && <Button appearance="primary" icon={<ServerRegular />} disabled={!keyOk} onClick={start}>Add as a domain controller</Button>}
-      </div>
+      </div></>}
       {pre && (
         <Card>
           <CardHeader header={<Text weight="semibold">3. Checks {pre.ok ? 'passed' : `· ${fails} problem${fails === 1 ? '' : 's'} to fix first`}</Text>}
@@ -837,11 +846,11 @@ export function AddDomainController() {
           <CheckList items={pre.checks} />
           {pre.facts?.existing_dc && canConnect && <div><Button appearance="primary" onClick={() => setConnecting(v.host)}>Connect to it instead</Button></div>}
           {pre.facts?.fs?.fix && <FsFix fs={pre.facts.fs} />}
-          {pre.ok && (
+          {pre.ok && !pre.known_key && (
             <div style={{ borderTop: `1px solid ${tokens.colorNeutralStroke2}`, paddingTop: 10 }}>
-              <Text>SSH host key of {v.host}: <code>{pre.fingerprint}</code></Text>
+              <Text>SSH host key of {docker ? box?.container : v.host}: <code>{pre.fingerprint}</code></Text>
               <Checkbox checked={keyOk} onChange={(_, d) => setKeyOk(!!d.checked)}
-                label="This is the server's key (compare with 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' on the server). The console pins it." />
+                label={docker ? `This is the container's key (compare with 'docker logs ${box?.container}' on its host). The console pins it.` : "This is the server's key (compare with 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' on the server). The console pins it."} />
             </div>
           )}
         </Card>

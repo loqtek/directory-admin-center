@@ -336,6 +336,7 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Replication · Add a domain controller',
     intro: 'Turns a Linux server into an additional Samba DC: one-time setup over SSH, after which it replicates with the other DCs by itself.',
     sections: [
+      ['In a Docker container', 'For a Linux host with Docker Engine. The console signs in to the host over SSH once, builds an image with Samba and starts an empty container; or it gives you a compose file. The container uses the host\'s network and one of its addresses, and SSH into it answers on its own port. After that it joins like any other server. It can\'t run on Docker Desktop, because nothing outside could reach it.'],
       ['Checks first', '**Check the server** changes nothing. It checks SSH and root, the host name (becomes the DC name; must not exist in AD yet), that it isn\'t already a DC, Samba, free DC ports, reachability of the join DC, clock skew (Kerberos allows 5 min), and that you are a Domain Admin.'],
       ['Host key', 'Confirm the server\'s SSH key fingerprint before starting. The console pins it, as for any DC.'],
       ['What it does', 'Installs Samba if needed (apt) → stops the file-server services → backs up smb.conf, krb5.conf, resolv.conf (`*.adac-<time>`) → `samba-tool domain join <domain> DC` as you → Kerberos and DNS → starts Samba → adds the DC to the console → SYSVOL replication (first copy from the PDC) → `samba-tool drs showrepl`.'],

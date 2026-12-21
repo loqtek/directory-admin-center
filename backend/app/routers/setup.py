@@ -158,6 +158,7 @@ class NewDomainIn(BaseModel):
     dns_forwarder: str = ""
     install_packages: bool = True
     host_key: str = ""
+    prepared: str = ""             # a container from "In a Docker container" (dockerdc.py) instead of the SSH fields
 
 
 STEPS = [
@@ -217,7 +218,8 @@ def _preflight(b: NewDomainIn, key: str):
         j._check(checks, "ssh", "Sign in to the server over SSH", "ok", f"{b.username}@{b.host} · {f.get('os') or 'unknown OS'}")
 
         # never touch a server that is already a DC
-        dc_ports = [x for x in j._listeners(f.get("listen", "")) if x["port"] in (88, 389, 636)]
+        listen = j.container_listeners(j._listeners(f.get("listen", "")), f.get("container_ip", ""))
+        dc_ports = [x for x in listen if x["port"] in (88, 389, 636)]
         if f.get("provisioned"):
             facts["existing_dc"] = True
             j._check(checks, "fresh", "Not already a domain controller", "fail",
@@ -244,7 +246,8 @@ def _preflight(b: NewDomainIn, key: str):
             target = socket.gethostbyname(b.host)
         except OSError:
             target = ""
-        facts["ip"] = target if target in ips else (ips[0] if ips else "")
+        facts["ip"] = f.get("container_ip") or (target if target in ips else (ips[0] if ips else ""))
+        facts["container"] = bool(f.get("container_ip"))
         j._check(checks, "ip", "IP address", "ok" if facts["ip"] else "fail",
                  f"{facts['ip']}. Make sure it's fixed (static or a DHCP reservation): clients will use it for DNS." if facts["ip"] else "No IPv4 address found")
 
@@ -263,7 +266,7 @@ def _preflight(b: NewDomainIn, key: str):
                  f"Couldn't test: {fs.get('error')}" if fs.get("ok") is None else fs["summary"] + ("" if fs["ok"] else ". " + "; ".join(fs["problems"])))
 
         clash, notes = set(), set()
-        for x in j._listeners(f.get("listen", "")):
+        for x in listen:
             if x["port"] not in j.DC_PORTS or x["port"] in (88, 389, 636):
                 continue
             if x["proc"] in ("smbd", "nmbd", "winbindd"):
@@ -300,19 +303,21 @@ def _only_first():
 def nd_preflight(b: NewDomainIn, request: Request):
     _admin(request)
     _only_first()
-    from . import dcjoin as j
+    from . import dcjoin as j, dockerdc
+    known = bool(dockerdc.resolve(b).host_key) and bool(b.prepared)
     key = j._fetch_host_key(b.host, b.port)
     if b.host_key and b.host_key != key:
         raise HTTPException(409, f"The server's SSH host key changed since you confirmed it (now {fingerprint(key)})")
     checks, facts = _preflight(b, key)
-    return {"ok": not any(c["state"] == "fail" for c in checks), "checks": checks, "facts": facts, "host_key": key, "fingerprint": fingerprint(key)}
+    return {"known_key": known, "ok": not any(c["state"] == "fail" for c in checks), "checks": checks, "facts": facts, "host_key": key, "fingerprint": fingerprint(key)}
 
 
 @router.post("/new-domain/start")
 def nd_start(b: NewDomainIn, request: Request):
     s = _admin(request)
     _only_first()
-    from . import dcjoin as j
+    from . import dcjoin as j, dockerdc
+    dockerdc.resolve(b)
     if not b.host_key:
         raise HTTPException(400, "Run the checks first and confirm the server's SSH host key")
     if any(x["state"] == "running" for x in j.JOBS.values()):
@@ -392,7 +397,8 @@ def _run(job, session, b: NewDomainIn, facts: dict):
             with j._Step(job, "provision") as s:
                 args = (f"domain provision --use-rfc2307 --realm={shlex.quote(realm.upper())} --domain={shlex.quote(netbios)} --server-role=dc "
                         f"--dns-backend=SAMBA_INTERNAL --host-ip={shlex.quote(ip)}"
-                        + (f" --option={shlex.quote('dns forwarder = ' + facts['dns_forwarder'])}" if facts.get("dns_forwarder") else ""))
+                        + (f" --option={shlex.quote('dns forwarder = ' + facts['dns_forwarder'])}" if facts.get("dns_forwarder") else "")
+                        + j.bind_options(f.get("container_ip", "")))
                 # checked again right here: provisioning over an existing database would destroy it
                 cmd = ("IFS= read -r ADMINPW; if [ -f /var/lib/samba/private/sam.ldb ]; then echo 'This server already has an AD database' >&2; exit 96; fi; "
                        f"samba-tool {args} --adminpass=\"$ADMINPW\"")
@@ -404,7 +410,7 @@ def _run(job, session, b: NewDomainIn, facts: dict):
                 s.run(r, "cp /var/lib/samba/private/krb5.conf /etc/krb5.conf")
                 s.run(r, f"rm -f /etc/resolv.conf; printf 'search {realm}\\nnameserver 127.0.0.1\\n' > /etc/resolv.conf && cat /etc/resolv.conf")
                 res = s.run(r, "systemctl unmask samba-ad-dc >/dev/null 2>&1; systemctl enable samba-ad-dc && systemctl restart samba-ad-dc"
-                            if f.get("systemd") else "pgrep -x samba >/dev/null || samba -D", timeout=180)
+                            if f.get("systemd") else j.START_SAMBA, timeout=180)
                 if res["code"] != 0:
                     raise RemoteError("Samba didn't start: " + (res["stderr"] or res["stdout"]).strip()[-600:])
                 for i in range(45):
@@ -416,8 +422,9 @@ def _run(job, session, b: NewDomainIn, facts: dict):
                 else:
                     s.run(r, "journalctl -u samba-ad-dc --no-pager -n 40 2>/dev/null || tail -n 40 /var/log/samba/log.samba")
                     raise RemoteError("Samba was started but isn't answering on LDAPS after 90 s. Its log is in the job log.")
-                s["detail"] = "samba-ad-dc service enabled and running" if f.get("systemd") else "Samba running (no systemd here: make sure it starts at boot)"
-                if not f.get("systemd"):
+                s["detail"] = ("samba-ad-dc service enabled and running" if f.get("systemd") else "Samba runs, and starts with the container" if f.get("container_ip")
+                               else "Samba running (no systemd here: make sure it starts at boot)")
+                if not f.get("systemd") and not f.get("container_ip"):
                     s["state"] = "warn"
         with j._Step(job, "register") as s:
             try:
@@ -425,9 +432,11 @@ def _run(job, session, b: NewDomainIn, facts: dict):
             except OSError:
                 resolves = False
             host = fqdn if resolves else b.host
-            dc_id = dcstore.save_dc({"name": name, "domain": realm, "host": host, "port": 636, "use_ssl": True, "type": "samba", "default": True,
+            from . import dockerdc
+            dc_id = dcstore.save_dc({**dockerdc.about(b.prepared), "name": name, "domain": realm, "host": host, "port": 636, "use_ssl": True, "type": "samba", "default": True,
                                      "ssh": {"enabled": True, "host": b.host, "port": b.port, "username": b.username, "auth": b.auth, "password": b.password,
                                              "private_key": b.private_key, "passphrase": b.passphrase, "sudo": b.sudo, "host_key": b.host_key}})
+            dockerdc.forget(b.prepared)
             s["detail"] = f"Added as {name} ({host}) with SSH"
             if not resolves:
                 s["state"] = "warn"

@@ -276,7 +276,8 @@ def services(dc_id: int, request: Request):
         script = ("for s in " + " ".join(SAMBA_SERVICES) + "; do "
                   "if systemctl list-unit-files \"$s.service\" >/dev/null 2>&1 && systemctl cat \"$s.service\" >/dev/null 2>&1; then "
                   "echo \"$s|$(systemctl is-active $s)|$(systemctl is-enabled $s 2>/dev/null)\"; fi; done; "
-                  "pgrep -x samba >/dev/null && echo 'samba-process|running|' || true")
+                  "if [ -x /usr/sbin/adac-samba ]; then echo \"samba-ad-dc|$(pgrep -x samba >/dev/null && echo active || echo inactive)|enabled\"; "
+                  "else pgrep -x samba >/dev/null && echo 'samba-process|running|' || true; fi")
         res = r.run(script)
         out = []
         for line in res["stdout"].splitlines():

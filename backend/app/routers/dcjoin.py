@@ -58,6 +58,7 @@ class NewDcIn(BaseModel):
     install_packages: bool = True
     sysvol_replication: bool = True  # set up DC-side SYSVOL replication from the PDC emulator
     host_key: str = ""               # the key shown by /preflight, confirmed by the admin (required for /start)
+    prepared: str = ""               # a container from "In a Docker container" (dockerdc.py) instead of the SSH fields
 
 
 # ------------------------------------------------------------------ SSH to a server not yet in the console
@@ -157,6 +158,7 @@ echo "epoch=$(date -u +%s)"
 echo "nameserver=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf 2>/dev/null)"
 echo "ips=$(hostname -I 2>/dev/null)"
 echo "bash=$(command -v bash)"
+if [ -f /etc/adac-container ]; then . /etc/adac-container; echo "container_ip=$ip"; fi
 echo "listen=$( (ss -H -lntup 2>/dev/null || netstat -lntup 2>/dev/null | tail -n +3) | awk '{for(i=1;i<=NF;i++) if ($i ~ /:[0-9]+$/) {print $i"|"$NF; break}}' | tr '\n' ' ')"
 """
 
@@ -181,6 +183,22 @@ def _listeners(listen: str) -> list[dict]:
         pm = re.search(r'\(\("([^"]+)"', proc)
         rows.append({"addr": addr, "port": int(m.group(1)), "proc": pm.group(1) if pm else ""})
     return rows
+
+
+def container_listeners(rows: list, ip: str) -> list:
+    """In our container (on the host's network) Samba listens on one address only, so what's on the others doesn't matter."""
+    if not ip:
+        return rows
+    return [x for x in rows if x["addr"].rsplit(":", 1)[0].split("%")[0].strip("[]") in ("", "*", "0.0.0.0", "::", "127.0.0.1", ip)]
+
+
+def bind_options(ip: str) -> str:
+    """samba-tool options that keep Samba (and the addresses it registers in DNS) to this one address."""
+    return f" --option={shlex.quote('interfaces = 127.0.0.1 ' + ip)} --option={shlex.quote('bind interfaces only = yes')}" if ip else ""
+
+
+# our container has its own way to start Samba; other servers without systemd just start it
+START_SAMBA = "if [ -x /usr/sbin/adac-samba ]; then /usr/sbin/adac-samba start; else pgrep -x samba >/dev/null || samba -D; fi"
 
 
 # ------------------------------------------------------------------ preflight
@@ -295,7 +313,8 @@ def _preflight(ad: AD, b: NewDcIn, host_key: str):
 
         # ports already in use on the server
         clash, notes = {}, set()
-        for l in _listeners(f.get("listen", "")):
+        facts["container"] = bool(f.get("container_ip"))
+        for l in container_listeners(_listeners(f.get("listen", "")), f.get("container_ip", "")):
             if l["port"] not in DC_PORTS:
                 continue
             p = l["proc"]
@@ -365,11 +384,13 @@ def _preflight(ad: AD, b: NewDcIn, host_key: str):
 def preflight(b: NewDcIn, ad: AD = Depends(ad_dep)):
     if ad.dc.get("type") == "windows":
         raise HTTPException(400, "Adding Samba DCs to a domain run by Windows DCs isn't supported here; promote with Install-ADDSDomainController.")
+    from . import dockerdc
+    known = bool(dockerdc.resolve(b).host_key) and bool(b.prepared)
     key = _fetch_host_key(b.host, b.port)
     if b.host_key and b.host_key != key:
         raise HTTPException(409, f"The server's SSH host key changed since you confirmed it (now {fingerprint(key)})")
     checks, facts = _preflight(ad, b, key)
-    return {"ok": not any(c["state"] == "fail" for c in checks), "checks": checks, "facts": facts,
+    return {"known_key": known, "ok": not any(c["state"] == "fail" for c in checks), "checks": checks, "facts": facts,
             "host_key": key, "fingerprint": fingerprint(key)}
 
 
@@ -554,7 +575,8 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                     remove_empty_server_objects(ad, name)
                 args = (f"domain join {shlex.quote(domain)} DC --server={shlex.quote(via)} --dns-backend=SAMBA_INTERNAL "
                         f"--site={shlex.quote(facts['site'])}"
-                        + (f" --option={shlex.quote('dns forwarder = ' + facts['dns_forwarder'])}" if facts.get("dns_forwarder") else ""))
+                        + (f" --option={shlex.quote('dns forwarder = ' + facts['dns_forwarder'])}" if facts.get("dns_forwarder") else "")
+                        + bind_options(f.get("container_ip", "")))
                 cmd, stdin = samba_tool_cmd(args, user, pw)
                 s["detail"] = f"samba-tool {args} -U {user}"
                 res = s.run(r, cmd, stdin, timeout=3600)
@@ -572,7 +594,7 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                     res = s.run(r, "systemctl unmask samba-ad-dc >/dev/null 2>&1; systemctl enable samba-ad-dc && systemctl restart samba-ad-dc",
                                 timeout=180)
                 else:
-                    res = s.run(r, "pgrep -x samba >/dev/null || samba -D", timeout=120)
+                    res = s.run(r, START_SAMBA, timeout=120)
                 if res["code"] != 0:
                     raise RemoteError("Samba didn't start: " + (res["stderr"] or res["stdout"]).strip()[-600:])
                 up = False
@@ -596,9 +618,9 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                 down = [p for p, v in ports.items() if v != "up"]
                 if down:
                     s.say(f"Not answering yet on port(s) {', '.join(down)} (some services start a little later)")
-                s["detail"] = ("samba-ad-dc service enabled and running" if f.get("systemd")
+                s["detail"] = ("samba-ad-dc service enabled and running" if f.get("systemd") else "Samba runs, and starts with the container" if f.get("container_ip")
                                else "Samba running (no systemd here: make sure it starts at boot)")
-                if not f.get("systemd"):
+                if not f.get("systemd") and not f.get("container_ip"):
                     s["state"] = "warn"
 
         # 5. console
@@ -616,6 +638,8 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                          "ssh": {"enabled": True, "host": b.host, "port": b.port, "username": b.username, "auth": b.auth,
                                  "password": b.password, "private_key": b.private_key, "passphrase": b.passphrase,
                                  "sudo": b.sudo, "host_key": b.host_key}})
+            from . import dockerdc
+            data.update(dockerdc.about(b.prepared))
             existing = dcstore.match_host(fqdn)
             if existing:
                 data["id"], data["name"] = existing["id"], existing["name"]
@@ -625,6 +649,7 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
                 s["state"] = "warn"
                 s["detail"] += (f". The console can't resolve {fqdn} yet: point the console's DNS at your DCs, "
                                 "or the new DC's page will show it as unreachable.")
+            dockerdc.forget(b.prepared)
         new_rec = dcstore.get_dc(dc_id)
 
         # 6. wait until the DC the console uses knows the new DC (directory replication)
@@ -748,6 +773,8 @@ def _run_job(job: dict, session, b: NewDcIn, facts: dict, via_rec: dict):
 
 @router.post("/start")
 def start(b: NewDcIn, ad: AD = Depends(ad_dep)):
+    from . import dockerdc
+    dockerdc.resolve(b)
     if not b.host_key:
         raise HTTPException(400, "Run the checks first and confirm the server's SSH host key")
     with _jlock:

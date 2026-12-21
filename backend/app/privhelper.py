@@ -61,6 +61,9 @@ is_stamp() { case "$1" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9
 
 systemd_samba() { [ -d /run/systemd/system ] && systemctl cat samba-ad-dc >/dev/null 2>&1; }
 
+# a container made by the console has its own way to start and stop Samba
+container_samba() { [ -x /usr/sbin/adac-samba ]; }
+
 tls_path() {
   p=$(testparm -s --parameter-name="private dir" 2>/dev/null); [ -n "$p" ] || p=/var/lib/samba/private
   v=$(testparm -s --parameter-name="tls $1" 2>/dev/null)
@@ -103,9 +106,14 @@ case "$action" in
     [ $# -eq 2 ] || die "usage: service NAME ACTION"
     case "$1" in samba-ad-dc|samba|smbd|nmbd|winbind|bind9|named|chrony|chronyd|ntp|ntpsec) ;; *) die "not a service the console manages: $1" ;; esac
     case "$2" in start|stop|restart|reload) ;; *) die "unknown service action: $2" ;; esac
+    if container_samba; then
+      [ "$1" = samba-ad-dc ] && [ "$2" != reload ] || die "only samba-ad-dc can be started and stopped in this container"
+      exec /usr/sbin/adac-samba "$2"
+    fi
     exec systemctl "$2" "$1" ;;
 
   restart-samba)         # restart and wait until it runs again; exit 3 when Samba isn't run by systemd
+    container_samba && exec /usr/sbin/adac-samba restart
     systemd_samba || { echo "not-systemd"; exit 3; }
     systemctl restart samba-ad-dc && sleep 3 && systemctl is-active --quiet samba-ad-dc ;;
 
@@ -137,7 +145,7 @@ case "$action" in
 
   tls-paths)             # where Samba keeps its LDAPS key and certificates
     for n in keyfile certfile cafile; do echo "$n=$(tls_path $n)"; done
-    echo "systemd=$(systemd_samba && echo 1)" ;;
+    echo "systemd=$({ systemd_samba || container_samba; } && echo 1)" ;;
 
   tls-install)           # tls-install keyfile|certfile|cafile STAMP  < base64 PEM
     [ $# -eq 2 ] || die "usage: tls-install KIND STAMP"

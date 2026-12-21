@@ -119,7 +119,7 @@ RULES = [
     ("W", r"^/api/roles/(move|remove-dead-dc)", "domain.roles"),
     ("W", r"^/api/roles/preflight", "domain.roles"),
     ("W", r"^/api/domain/(deleted|recycle-bin)", "recyclebin.restore"),
-    ("W", r"^/api/replication/(new-dc|remove-dc)/", "dcs.add"),
+    ("W", r"^/api/replication/(new-dc|remove-dc|docker-dc)/", "dcs.add"),
     ("W", r"^/api/replication/sysvol-repl", "dcs.manage"),
     ("W", r"^/api/replication/", "replication.manage"),
     ("POST", r"^/api/snapshots$", "snapshots.create"),

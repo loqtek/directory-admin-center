@@ -7,6 +7,8 @@ import { ErrorBar, Info, KeyValues, SimpleDialog, TextField, useUi } from '../co
 import { CheckList, FsFix, LiveLog, StepOutput, useJob } from './ReplicationSetup.tsx';
 import type { CheckItem, JobResult, ServerPreflight } from './ReplicationSetup.tsx';
 import type { CertInfo, Me } from '../types.ts';
+import { DockerServer, WhereChoice } from '../components/DockerDc.tsx';
+import type { PreparedDc } from '../components/DockerDc.tsx';
 import { SetupTotp } from '../components/TwoStep.tsx';
 import { fmtDate } from '../util.ts';
 
@@ -203,6 +205,8 @@ const ND_EMPTY: NewDomainForm = {
 function NewDomain({ onDone, onConnectInstead }: { onDone: (r: JobResult) => void; onConnectInstead: (host: string) => void }) {
   const [v, setV] = useState(ND_EMPTY);
   const [again, setAgain] = useState('');
+  const [docker, setDocker] = useState(false);
+  const [box, setBox] = useState<PreparedDc | null>(null);
   const [pre, setPre] = useState<ServerPreflight | null>(null);
   const [keyOk, setKeyOk] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -212,16 +216,16 @@ function NewDomain({ onDone, onConnectInstead }: { onDone: (r: JobResult) => voi
   const { confirm } = useUi();
   const { job, log: live } = useJob(jobId, '/api/setup/jobs');
   const set = <K extends keyof NewDomainForm>(k: K) => (x: NewDomainForm[K]) => { setV((p) => ({ ...p, [k]: x })); setPre(null); setKeyOk(false); };
-  const body = () => ({ ...v, port: Number(v.port) || 22 });
+  const body = () => ({ ...v, port: Number(v.port) || 22, ...(docker ? { host: box?.host || '', prepared: box?.prepared || '' } : {}) });
   const check = async () => {
     setBusy(true); setPre(null); setKeyOk(false); setError(null);
-    try { setPre(await api.post<ServerPreflight>('/api/setup/new-domain/preflight', body())); } catch (e) { setError(e); } finally { setBusy(false); }
+    try { const r = await api.post<ServerPreflight>('/api/setup/new-domain/preflight', body()); setPre(r); setKeyOk(!!r.known_key); } catch (e) { setError(e); } finally { setBusy(false); }
   };
   const start = async () => {
     if (!pre) return;
     const f = pre.facts;
     if (!(await confirm({ title: `Create the domain ${f.domain}`, confirmLabel: 'Create the domain',
-      message: `${v.host} becomes ${f.name}, the first domain controller of ${f.domain} (${f.netbios}).\n\nIts file-sharing services are replaced by Samba's AD service. Existing configuration files are backed up first. The domain's name can't be changed later.` }))) return;
+      message: `${docker ? box?.container : v.host} becomes ${f.name}, the first domain controller of ${f.domain} (${f.netbios}).\n\nIts file-sharing services are replaced by Samba's AD service. Existing configuration files are backed up first. The domain's name can't be changed later.` }))) return;
     setError(null);
     try { setJobId((await api.post<{ job: string }>('/api/setup/new-domain/start', { ...body(), host_key: pre.host_key })).job); } catch (e) { setError(e); }
   };
@@ -238,11 +242,11 @@ function NewDomain({ onDone, onConnectInstead }: { onDone: (r: JobResult) => voi
     );
   }
   const grid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, alignItems: 'start' };
-  const ready = v.host && v.realm && v.admin_password && v.admin_password === again && (v.auth === 'password' ? v.password : v.private_key);
+  const ready = v.realm && v.admin_password && v.admin_password === again && (docker ? box : v.host && (v.auth === 'password' ? v.password : v.private_key));
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <Info>
-        For a fresh Debian or Ubuntu server. The console installs Samba and makes it the first domain controller of a new domain.
+        For a fresh Debian or Ubuntu server, or a Docker container on a Linux host. The console installs Samba and makes it the first domain controller of a new domain.
         A server that is already a domain controller is refused, never overwritten.
       </Info>
       <Text weight="semibold">The new domain</Text>
@@ -254,7 +258,9 @@ function NewDomain({ onDone, onConnectInstead }: { onDone: (r: JobResult) => voi
         <TextField label="Administrator password again" required type="password" value={again} onChange={setAgain} autoComplete="new-password" hint={again && again !== v.admin_password ? 'The passwords differ' : undefined} />
       </div>
       <Text weight="semibold">The server</Text>
-      <div style={grid}>
+      <WhereChoice docker={docker} onChange={(d) => { setDocker(d); setPre(null); setKeyOk(false); }} />
+      {docker && <DockerServer value={box} onReady={(p) => { setBox(p); setPre(null); setKeyOk(false); }} />}
+      {!docker && <><div style={grid}>
         <TextField label="Name or IP address" required value={v.host} onChange={set('host')} placeholder="10.0.0.10" />
         <TextField label="SSH port" value={v.port} onChange={set('port')} />
         <TextField label="SSH user" value={v.username} onChange={set('username')} />
@@ -269,10 +275,10 @@ function NewDomain({ onDone, onConnectInstead }: { onDone: (r: JobResult) => voi
           <TextField label="Key passphrase (if any)" type="password" value={v.passphrase} onChange={set('passphrase')} />
         </div>
       )}
-      <Checkbox label="Run commands with sudo (the user isn't root)" checked={v.sudo} onChange={(_, d) => set('sudo')(!!d.checked)} />
+      <Checkbox label="Run commands with sudo (the user isn't root)" checked={v.sudo} onChange={(_, d) => set('sudo')(!!d.checked)} /></>}
       <ErrorBar error={error} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <Button appearance={pre?.ok ? 'secondary' : 'primary'} icon={busy ? <Spinner size="extra-tiny" /> : <ShieldKeyholeRegular />} disabled={!ready || busy} onClick={check}>{busy ? 'Checking…' : pre ? 'Check again' : 'Check the server'}</Button>
+        <Button appearance={pre?.ok ? 'secondary' : 'primary'} icon={busy ? <Spinner size="extra-tiny" /> : <ShieldKeyholeRegular />} disabled={!ready || busy} onClick={check}>{busy ? 'Checking…' : pre ? 'Check again' : docker ? 'Check the container' : 'Check the server'}</Button>
         {pre?.ok && <Button appearance="primary" icon={<ServerRegular />} disabled={!keyOk} onClick={start}>Create the domain</Button>}
       </div>
       {pre && (
@@ -281,7 +287,7 @@ function NewDomain({ onDone, onConnectInstead }: { onDone: (r: JobResult) => voi
           <CheckList items={pre.checks} />
           {pre.facts.existing_dc && <div><Button appearance="primary" icon={<PlugConnectedRegular />} onClick={() => onConnectInstead(v.host)}>Connect to it instead</Button></div>}
           {pre.facts.fs?.fix && <FsFix fs={pre.facts.fs} />}
-          {pre.ok && (
+          {pre.ok && !pre.known_key && (
             <>
               <Text>SSH host key: <code>{pre.fingerprint}</code></Text>
               <Checkbox checked={keyOk} onChange={(_, d) => setKeyOk(!!d.checked)} label="This is the server's key (compare with 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' on the server)" />

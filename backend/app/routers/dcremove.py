@@ -26,6 +26,8 @@ from ..sessions import ad_dep, audit, open_ad
 from .dcjoin import JOBS, _jlock, _join_creds, _is_domain_admin, _log, _new_job, _skip, _Step, _user_dn, job_say
 
 router = APIRouter(prefix="/api/replication/remove-dc", tags=["remove-dc"])
+# a container made by the console: stop Samba, and don't start it again with the container
+CONTAINER_OFF = "[ -x /usr/sbin/adac-samba ] && /usr/sbin/adac-samba disable; "
 
 STEPS = [
     ("demote", "Remove it from Active Directory"),
@@ -283,7 +285,7 @@ def _run(job, session, b: RemoveIn, facts: dict):
                 if forced:
                     # stop it, then remove it as a dead DC from the partner
                     with Remote(rec) as r:
-                        s.run(r, ("systemctl disable --now samba-ad-dc >/dev/null 2>&1; " if facts.get("systemd") else "")
+                        s.run(r, ("systemctl disable --now samba-ad-dc >/dev/null 2>&1; " if facts.get("systemd") else CONTAINER_OFF)
                                       + "pkill -x samba; sleep 2; pkill -9 -x samba; true", timeout=120)
                     prec = _dc_record_for(session_host, ad.dc)
                     if not prec.get("id") or not (prec.get("ssh") or {}).get("enabled"):
@@ -332,7 +334,7 @@ def _run(job, session, b: RemoveIn, facts: dict):
         else:
             with _Step(job, "server") as s:
                 ts = dt.datetime.now().strftime("%Y%m%d%H%M%S")
-                stop = ("systemctl disable --now samba-ad-dc >/dev/null 2>&1; " if facts.get("systemd") else "") + \
+                stop = ("systemctl disable --now samba-ad-dc >/dev/null 2>&1; " if facts.get("systemd") else CONTAINER_OFF) + \
                        "pkill -x samba; sleep 2; pkill -9 -x samba; true"
                 with Remote(rec) as r:
                     s.run(r, stop, timeout=120)
@@ -353,6 +355,10 @@ def _run(job, session, b: RemoveIn, facts: dict):
                                        f"smb.conf.adac-removed-{ts}); DNS settings restored. The server can be joined again.")
                     else:
                         s["detail"] = "Samba stopped and disabled. Its files are still on the server (stale; delete them before reusing it)."
+                if (rec.get("docker") or {}).get("container"):
+                    c = rec["docker"]["container"]
+                    s["detail"] += (f" The empty container is still there. To delete it, on {rec['docker']['host']}: docker rm -f {c}; "
+                                    f"docker volume rm $(docker volume ls -q --filter name=^{c}_)")
                 # demote turns the DC's account into a workstation account; with the server wiped it's an orphan
                 # (and would block joining the server again under the same name)
                 if b.clean_server:
