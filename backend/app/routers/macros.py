@@ -10,7 +10,7 @@ import unicodedata
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from .. import adutil, crypto, db
+from .. import adutil, crypto, db, linked
 from ..ldapconn import AD, LdapError
 from ..msgraph import GraphError
 from .. import permissions
@@ -81,6 +81,7 @@ DEFAULT_MACROS = [
 
 STEP_LABELS = {
     "disable": "Disable the account",
+    "block_accounts": "Block their Google, Microsoft 365 and mail server accounts",
     "reset_password": "Reset password to a random value",
     "remove_groups": "Remove from all groups (except kept groups)",
     "description": "Stamp the description",
@@ -311,11 +312,22 @@ def _onboard_plan(ad: AD, macro: dict, values: dict):
                 ms_warnings = with_microsoft(ad, user, ms)
             except GraphError as e:
                 conflicts.append(e.message)
-    return user, missing, conflicts, ms, ms_warnings
+    # the same for Google and the mail server
+    others, warnings = {}, {}
+    for key in ("google", "stalwart"):
+        c = cfg.get(key) or {}
+        if c.get("enabled"):
+            others[key] = linked.MailAccount(address=f"{render(c.get('address') or '{givenName|lower|ascii}.{sn|lower|ascii}', ctx).strip()}@{c.get('domain') or ''}", org_unit=c.get("org_unit") or "")
+    if others and not missing:
+        try:
+            warnings = linked.prepare(ad, user, others, mail_set=bool(ms))
+        except GraphError as e:
+            conflicts.append(e.message)
+    return user, missing, conflicts, ms, ms_warnings, others, warnings
 
 
 def _run_onboard(ad: AD, macro: dict, body: RunIn):
-    user, missing, conflicts, ms, ms_warnings = _onboard_plan(ad, macro, body.values)
+    user, missing, conflicts, ms, ms_warnings, others, warned = _onboard_plan(ad, macro, body.values)
     preview = {
         "dn": f"CN={adutil.escape_rdn(user.cn)},{user.parent}" if user.parent else "",
         "sAMAccountName": user.sAMAccountName, "userPrincipalName": user.userPrincipalName,
@@ -323,6 +335,7 @@ def _run_onboard(ad: AD, macro: dict, body: RunIn):
         "attributes": user.attributes, "groups": user.groups, "enabled": user.enabled,
         "must_change": user.must_change, "password_mode": "prompt" if not user.generate_password else "generate",
         "microsoft": {"address": ms.address, "warnings": ms_warnings} if ms else None,
+        "accounts": {k: {"address": a.address, "warnings": warned.get(k, [])} for k, a in others.items()},
     }
     if body.dry_run or missing or conflicts:
         return {"preview": preview, "missing": missing, "conflicts": conflicts, "done": False}
@@ -337,6 +350,7 @@ def _run_onboard(ad: AD, macro: dict, body: RunIn):
     if ms:
         ms.password = generated or user.password
         out["microsoft"] = create_for_ad(ad, ms, dn, ms_warnings)
+    out["accounts"] = linked.create(ad, others, dn, generated or user.password, warned)
     return out
 
 
@@ -346,7 +360,7 @@ def _run_offboard(ad: AD, macro: dict, body: RunIn):
     if not body.target_dn:
         raise HTTPException(400, "Choose the user to offboard")
     target = ad.get(body.target_dn, ["memberOf", "displayName", "sAMAccountName", "userAccountControl",
-                                     "description", "manager", "primaryGroupID"])
+                                     "description", "manager", "primaryGroupID", "mail", "userPrincipalName"])
     if not target:
         raise HTTPException(404, "User not found")
     missing = [f.get("label") or f["key"] for f in cfg.get("fields", []) if f.get("required")
@@ -375,6 +389,9 @@ def _run_offboard(ad: AD, macro: dict, body: RunIn):
             item["value"] = re.sub(r"\s+", " ", render(p.get("template", ""), ctx)).strip()
         elif st["id"] == "move":
             item["target"] = p.get("target") or body.values.get("__target_ou", "")
+        elif st["id"] == "block_accounts":
+            found = linked.of_user(ad, target["dn"], linked.addresses(target))
+            item["value"] = ", ".join(f"{a['label']}: {a.get('address') or a['error']}" for a in found) or "None found"
         elif st["id"] == "set_attributes":
             item["attributes"] = {k: render(v, ctx) for k, v in (p.get("attributes") or {}).items()}
         plan.append(item)
@@ -403,6 +420,8 @@ def _run_offboard(ad: AD, macro: dict, body: RunIn):
                     raise LdapError("; ".join(failed))
             elif sid == "description":
                 ad.modify(dn, {"description": ("replace", [item["value"]] if item["value"] else [])})
+            elif sid == "block_accounts":
+                linked.block_all(ad, dn, linked.addresses(target))
             elif sid == "clear_manager":
                 ad.modify(dn, {"manager": ("replace", [])})
             elif sid == "hide_gal":
@@ -419,7 +438,7 @@ def _run_offboard(ad: AD, macro: dict, body: RunIn):
                 ad.rename(dn, rdn, item["target"])
                 dn = f"{rdn},{item['target']}"
             log.append({"step": item["label"], "ok": True})
-        except LdapError as e:
+        except (LdapError, GraphError) as e:
             log.append({"step": item["label"], "ok": False, "error": e.message})
     ok = all(x["ok"] for x in log)
     audit(ad, "macro.offboard", target["dn"], ok,

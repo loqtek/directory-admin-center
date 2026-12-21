@@ -16,6 +16,7 @@ import {
 } from './common.tsx';
 import { DeleteDialog, MoveDialog, ResetPasswordDialog } from './dialogs.tsx';
 import { MsForAdUser } from './M365.tsx';
+import { MailForAdUser } from './MailAccounts.tsx';
 import { useAuth } from '../App.tsx';
 import { all, dnName, fmtDate, first, ouPath, parentDn, prettyValue } from '../util.ts';
 import type { Command } from './common.tsx';
@@ -608,7 +609,7 @@ function LapsBox({ dn }: { dn: string }) {
 }
 
 // ------------------------------------------------------------------ the panel
-const TAB_LABELS: Record<string, string> = { overview: 'Overview', account: 'Account', general: 'General', address: 'Address', organization: 'Organization', telephones: 'Telephones', profile: 'Profile', memberof: 'Member of', members: 'Members', unix: 'UNIX attributes', attributes: 'Attribute editor', security: 'Security', gpo: 'Group Policy', m365: 'Microsoft 365' };
+const TAB_LABELS: Record<string, string> = { overview: 'Overview', account: 'Account', general: 'General', address: 'Address', organization: 'Organization', telephones: 'Telephones', profile: 'Profile', memberof: 'Member of', members: 'Members', unix: 'UNIX attributes', attributes: 'Attribute editor', security: 'Security', gpo: 'Group Policy', m365: 'Microsoft 365', google: 'Google', stalwart: 'Mail server' };
 
 const TABS_OF_KIND: Record<string, string[]> = {
   user: ['overview', 'account', 'general', 'address', 'organization', 'telephones', 'profile', 'memberof', 'unix', 'attributes', 'security'],
@@ -645,7 +646,7 @@ export default function ObjectPanel({ dn, open, onClose, onChanged }: { dn: stri
   };
 
   const { me } = useAuth();
-  const tabs = [...((kind && TABS_OF_KIND[kind]) || ['overview', 'attributes', 'security']), ...(kind === 'user' && me.m365 ? ['m365'] : [])];
+  const tabs = [...((kind && TABS_OF_KIND[kind]) || ['overview', 'attributes', 'security']), ...(kind === 'user' && me.m365 ? ['m365'] : []), ...(kind === 'user' ? (me.linked || []).filter((x) => x !== 'microsoft') : [])];
 
   const commands: Command[] = obj ? [
     kind === 'user' && { label: 'Reset password', icon: <KeyRegular />, onClick: () => setDialog('reset') },
@@ -736,6 +737,7 @@ export default function ObjectPanel({ dn, open, onClose, onChanged }: { dn: stri
               {tab === 'security' && <SecurityTab dn={obj.dn} />}
               {tab === 'gpo' && <GpoLinksTab dn={obj.dn} />}
               {tab === 'm365' && <MsForAdUser obj={obj} onChanged={changed} />}
+              {(tab === 'google' || tab === 'stalwart') && <MailForAdUser key={tab} p={tab} obj={obj} onChanged={changed} />}
             </div>
           </div>
         )}

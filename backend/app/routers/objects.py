@@ -4,7 +4,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from .. import adutil, crypto, msgraph, permissions
+from .. import adutil, crypto, linked, msgraph, permissions
 from ..adutil import UAC, GROUP_TYPE
 from ..ldapconn import AD, LdapError
 from ..sessions import ad_dep, audit
@@ -189,7 +189,8 @@ def _set_cannot_change_password(ad: AD, dn: str, deny: bool):
 
 class NewUserIn(NewUser):
     microsoft: MsAccount | None = None   # also create a Microsoft 365 account
-    same_password: bool = True           # give it the AD account's first password
+    accounts: dict[str, linked.MailAccount] = {}   # and/or one at "google" or on the mail server ("stalwart")
+    same_password: bool = True           # give them the AD account's first password
 
 
 def with_microsoft(ad: AD, u: NewUser, ms: MsAccount) -> list:
@@ -207,6 +208,7 @@ def with_microsoft(ad: AD, u: NewUser, ms: MsAccount) -> list:
 @router.post("/users")
 def new_user(body: NewUserIn, ad: AD = Depends(ad_dep)):
     ms_warnings = with_microsoft(ad, body, body.microsoft) if body.microsoft else []
+    warnings = linked.prepare(ad, body, body.accounts, mail_set=bool(body.microsoft))
     try:
         dn, generated, errors = create_user(ad, body)
     except LdapError as e:
@@ -218,11 +220,19 @@ def new_user(body: NewUserIn, ad: AD = Depends(ad_dep)):
         if body.same_password:
             body.microsoft.password = generated or body.password
         out["microsoft"] = create_for_ad(ad, body.microsoft, dn, ms_warnings)
+    out["accounts"] = linked.create(ad, body.accounts, dn, (generated or body.password) if body.same_password else "", warnings)
     return out
+
+
+class LinkedRef(BaseModel):
+    provider: str
+    id: str
 
 
 class ResetPw(BaseModel):
     dn: str
+    ad: bool = True                 # the AD password itself
+    also: list[LinkedRef] = []      # and/or these accounts of the same person, all with the same new password
     password: str = ""
     generate: bool = False
     must_change: bool = True
@@ -232,6 +242,11 @@ class ResetPw(BaseModel):
 @router.post("/users/reset-password")
 def reset_password(body: ResetPw, ad: AD = Depends(ad_dep)):
     pw = crypto.generate_password() if body.generate or not body.password else body.password
+    made_up = pw if (body.generate or not body.password) else None
+    if not body.ad:
+        if not body.also:
+            raise HTTPException(400, "Choose at least one account")
+        return {"ok": True, "password": made_up, "accounts": [linked.set_password(ad, body.dn, x.provider, x.id, pw, body.must_change) for x in body.also]}
     try:
         ad.set_password(body.dn, pw)
         changes = {"pwdLastSet": ("replace", ["0" if body.must_change else "-1"])}
@@ -242,7 +257,7 @@ def reset_password(body: ResetPw, ad: AD = Depends(ad_dep)):
         audit(ad, "user.reset_password", body.dn, False, {"error": e.message})
         raise
     audit(ad, "user.reset_password", body.dn, True, {"must_change": body.must_change})
-    return {"ok": True, "password": pw if (body.generate or not body.password) else None}
+    return {"ok": True, "password": made_up, "accounts": [linked.set_password(ad, body.dn, x.provider, x.id, pw, body.must_change) for x in body.also]}
 
 
 class Dns(BaseModel):

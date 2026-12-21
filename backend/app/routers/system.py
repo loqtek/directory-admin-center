@@ -61,6 +61,11 @@ def _names() -> list:
     mail = (db.get_setting("alerts") or {}).get("email") or {}
     if mail.get("enabled") and mail.get("host"):
         out.append(("Mail server", mail["host"]))
+    mailserver = db.get_setting("stalwart") or {}
+    if mailserver.get("enabled"):
+        out.append(("Mail server (Stalwart)", mailserver["url"].split("//")[-1].split(":")[0]))
+    if (db.get_setting("google") or {}).get("enabled"):
+        out.append(("Google", "admin.googleapis.com"))
     if msgraph.enabled():
         out.append(("Microsoft 365", msgraph.CLOUDS[msgraph.get_config()["cloud"]]["login"].split("//")[1].split(":")[0]))
     seen, res = set(), []

@@ -38,7 +38,7 @@ RULES = [
     ("replication", "Services", "Replication is failing or late", "Needs the service account", "error", True, True, None),
     ("backup", "Services", "A DC backup or scheduled snapshot failed", "", "error", True, True, None),
     ("certificates", "Services", "A certificate expires soon", "This console's, the DCs' LDAPS certificates, and the ones issued here", "warning", True, True, None),
-    ("m365", "Services", "Microsoft 365 can't be reached", "Only when a tenant is connected", "warning", True, False, None),
+    ("m365", "Services", "Microsoft 365, Google or the mail server can't be reached", "Only the ones that are connected", "warning", True, False, None),
     ("lockout", "Active Directory", "An account is locked out", "Needs the service account", "warning", True, False, None),
     ("bad_passwords", "Active Directory", "Repeated wrong passwords for an account", "Needs the service account. Samba only counts them when the domain has a lockout policy", "warning", True, False, ("At least", 5, 2, 100)),
     ("admin_groups", "Active Directory", "Members of an administrator group changed", "Administrators, Domain, Enterprise and Schema Admins. Needs the service account", "warning", True, True, None),
@@ -207,6 +207,13 @@ def check_m365():
             msgraph.sign_in(cfg, fresh=True)
         except msgraph.GraphError as e:
             found["m365"] = ("warning", "Microsoft 365 can't be reached", e.message, "/settings/microsoft")
+    from .routers import google, stalwart
+    for key, p, ask in (("google", google, lambda: google._sign_in(google.get_config(), fresh=True)), ("stalwart", stalwart, stalwart._domains)):
+        if p.enabled():
+            try:
+                ask()
+            except msgraph.GraphError as e:
+                found[key] = ("warning", f"{p.LABEL} can't be reached", e.message, f"/settings/{key}")
     conditions("m365", found)
 
 
@@ -332,7 +339,8 @@ def check_audit(st):
         why = (json.loads(r["details"]) or {}).get("error", "") if r["details"] and not r["success"] else ""
         if not r["success"] and (r["action"] == "backup.run" or r["action"] == "snapshot.create" and r["actor_type"] == "system"):
             event("backup", "error", "A DC backup failed" if r["action"] == "backup.run" else "The scheduled snapshot failed", "{n} backups failed", f"{r['dc'] or ''} {why}".strip(), "/backup/dc" if r["action"] == "backup.run" else "/backup/snapshots")
-        if r["success"] and r["action"].split(".")[0] in ("settings", "m365", "tls", "data") and r["action"] not in ("m365.user_create", "m365.user_edit", "m365.licences", "m365.block", "m365.unblock", "m365.sign_out", "m365.password"):
+        if r["success"] and (r["action"].split(".")[0] in ("settings", "m365", "tls", "data") or r["action"] in (
+                "google.settings", "google.connect", "google.disconnect", "stalwart.connect", "stalwart.disconnect", "stalwart.link", "stalwart.unlink")) and r["action"] not in ("m365.user_create", "m365.user_edit", "m365.licences", "m365.block", "m365.unblock", "m365.sign_out", "m365.password"):
             event("settings_changed", "info", "Console settings were changed", "{n} changes to console settings", f"{r['actor']}: {r['action']} {r['target'] or ''}", "/audit", "audit.view")
         for c in custom:
             if matches(audit_text(r), c["text"]):

@@ -13,6 +13,7 @@ import OidcSettings from '../components/OidcSettings.tsx';
 import AlertsSettings from '../components/AlertsSettings.tsx';
 import { DnsSettings, ResetSettings } from '../components/SystemSettings.tsx';
 import { TwoStepSettings } from '../components/TwoStep.tsx';
+import { GoogleSettings, StalwartSettings } from '../components/MailSettings.tsx';
 import M365Settings from '../components/M365Settings.tsx';
 import RolesSettings from '../components/RolesSettings.tsx';
 import { useAuth } from '../App.tsx';
@@ -238,6 +239,8 @@ export default function Settings() {
         <Tab value="roles">Roles</Tab>
         <Tab value="sso">Single sign-on</Tab>
         <Tab value="microsoft">Microsoft 365</Tab>
+        <Tab value="google">Google</Tab>
+        <Tab value="stalwart">Mail server</Tab>
         <Tab value="certificate">Certificate</Tab>
         <Tab value="dns">DNS</Tab>
         <Tab value="alerts">Alerts &amp; email</Tab>
@@ -247,6 +250,8 @@ export default function Settings() {
         <Route path="roles" element={<RolesSettings />} />
         <Route path="sso" element={<OidcSettings />} />
         <Route path="microsoft" element={<M365Settings />} />
+        <Route path="google" element={<GoogleSettings />} />
+        <Route path="stalwart" element={<StalwartSettings />} />
         <Route path="dns" element={<DnsSettings />} />
         <Route path="alerts" element={<AlertsSettings />} />
         <Route path="reset" element={<ResetSettings />} />

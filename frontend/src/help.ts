@@ -71,6 +71,24 @@ export const HELP: Record<string, HelpEntry> = {
       ['Synced tenants', 'If Entra Connect copies your AD to Microsoft, it creates and updates those accounts itself. Here you can still assign their licences.'],
     ],
   },
+  '/google': {
+    title: 'Google Workspace',
+    intro: 'Accounts in your Google Workspace: create them, reset passwords and block sign-in.',
+    sections: [
+      ['Creating both', 'Tick **Also create a Google account** when adding a user, or turn it on in an onboarding macro. Gmail comes by itself when your organization has licences for it.'],
+      ['Passwords', '**Reset password** on the AD user can change the AD and Google password together. If someone changes their own password, the other one stays as it was.'],
+      ['Which account is whose', 'An AD user and a Google account belong together when the Google address is the user\'s Email or sign-in name in AD.'],
+    ],
+  },
+  '/mail': {
+    title: 'Mail server',
+    intro: 'Mailboxes on your Stalwart mail server.',
+    sections: [
+      ['Linked to AD', 'The mail server asks AD who people are, so there is one password. An AD user with an email address has a mailbox; it appears at the first sign-in or message.'],
+      ['Separate accounts', 'Without the link, accounts and their passwords are kept by the mail server, and the console creates them.'],
+      ['Blocking', 'They can\'t sign in or send, but mail keeps arriving. Someone disabled in AD can\'t sign in to a linked mail server either, but a webmail page they still have open can keep working; blocking them here ends that at once. The offboarding step **Block their Google, Microsoft 365 and mail server accounts** does it for you.'],
+    ],
+  },
   '/contacts': { title: 'Contacts', intro: 'Mail contacts: people outside the organization who appear in the address book. They cannot sign in.', sections: [] },
   '/recycle-bin': {
     title: 'Deleted objects',
@@ -393,6 +411,25 @@ export const HELP: Record<string, HelpEntry> = {
       ['AD changes', 'The provider does not hand over AD passwords, so SSO users act in AD through the service account. The console\'s audit log records the person ("oidc:name"); AD itself shows the service account. Sign in with an AD password when a change must be made as yourself.'],
       ['authentik', 'Create an OAuth2/OpenID Provider (confidential), paste the redirect URI shown here, add the "groups" scope mapping, and use the provider\'s Issuer URL, client ID and secret here. Then create an Application for it.'],
       ['Break-glass', '"Show only the SSO button" still leaves "Use a password instead" on the sign-in page, so AD and local accounts work if the provider is down.'],
+    ],
+  },
+  '/settings/google': {
+    title: 'Settings · Google',
+    intro: 'Connect Google Workspace through a service account.',
+    sections: [
+      ['How it signs in', 'A service account acts for one Google administrator, limited to the scopes shown. Give that administrator as few rights as possible: the User Management Admin role is enough, and keeps super administrators out of reach.'],
+      ['It says not allowed', 'After adding the client ID in the Admin console it can take minutes, sometimes up to a day, before Google accepts it. All the scopes have to be there.'],
+      ['Who can use it', 'Roles with **Manage Google accounts** (Settings > Roles), and administrators who sign in with their AD account.'],
+    ],
+  },
+  '/settings/stalwart': {
+    title: 'Settings · Mail server',
+    intro: 'Connect your Stalwart mail server, and let it use AD.',
+    sections: [
+      ['The key', 'The console makes itself an account on the mail server, directory-admin-center, that can manage ordinary accounts. It can\'t change administrators or read mail. The administrator password you type is not stored.'],
+      ['Linking to AD', 'The mail server then checks every password against AD. The passwords it kept itself stop working, so someone from AD becomes its administrator first. The console proves that this person can sign in, and puts everything back if not.'],
+      ['Before you link', 'Every mailbox needs an AD user with exactly that address in the Email field, otherwise its owner can\'t sign in any more.'],
+      ['Must change password', 'Someone who has to change their AD password first (a new user, usually) can\'t sign in to email until they did, for example in Windows.'],
     ],
   },
   '/settings/microsoft': {

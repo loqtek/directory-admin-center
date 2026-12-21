@@ -368,6 +368,9 @@ def sign_out(uid: str, request: Request):
     return {"ok": True}
 
 
+PW_HINT = "Resetting passwords needs User-PasswordProfile.ReadWrite.All and the User Administrator role on the app; administrators' passwords can't be reset from here."
+
+
 class PasswordIn(BaseModel):
     password: str = ""
     must_change: bool = True
@@ -378,9 +381,35 @@ def password(uid: str, b: PasswordIn, request: Request):
     pw = b.password or crypto.generate_password()
     _change(request, uid, "m365.password", lambda cfg, u: call(
         cfg, "PATCH", "users/" + uid, {"passwordProfile": {"password": pw, "forceChangePasswordNextSignIn": b.must_change}},
-        hint="Resetting passwords needs User-PasswordProfile.ReadWrite.All and the User Administrator role on the app; administrators' passwords can't be reset from here."),
+        hint=PW_HINT),
         {"must_change": b.must_change})
     return {"ok": True, "password": None if b.password else pw}
+
+
+# ------------------------------------------------------------------ provider (see linked.py)
+LABEL, PERM, enabled = "Microsoft 365", "m365.manage", msgraph.enabled
+
+
+def find(addresses: list) -> list:
+    cfg = config_or_error()
+    flt = " or ".join(f"userPrincipalName eq {_q(x)} or mail eq {_q(x)}" for x in addresses[:4])
+    rows, _ = call_all(cfg, "users", {"$select": SELECT, "$top": "100", "$filter": flt}, limit=10)
+    return [{"id": u["id"], "address": u.get("userPrincipalName") or "", "displayName": u.get("displayName") or "", "enabled": bool(u.get("accountEnabled")),
+             "password": "It's synced from AD, so resetting the AD password is enough" if u.get("onPremisesSyncEnabled") else True} for u in rows]
+
+
+def set_password(uid: str, pw: str, must_change: bool):
+    call(config_or_error(), "PATCH", "users/" + _id(uid), {"passwordProfile": {"password": pw, "forceChangePasswordNextSignIn": must_change}}, hint=PW_HINT)
+
+
+def set_blocked(uid: str, blocked: bool):
+    cfg = config_or_error()
+    call(cfg, "PATCH", "users/" + _id(uid), {"accountEnabled": not blocked}, hint="Blocking sign-in needs User.EnableDisableAccount.All; administrators can't be blocked from here.")
+    if blocked:
+        try:
+            _sign_out(cfg, uid)
+        except GraphError:
+            pass  # open apps keep working for up to an hour; the account itself is blocked
 
 
 # ------------------------------------------------------------------ connection settings

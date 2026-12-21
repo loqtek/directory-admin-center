@@ -15,6 +15,8 @@ import {
 } from '../components/common.tsx';
 import { PasswordReveal } from '../components/dialogs.tsx';
 import { LicencePicker, MsOutcome, useMsOptions } from '../components/M365.tsx';
+import { MAIL_LABEL, MacroMailSection, MailOutcome, PROVIDERS } from '../components/MailAccounts.tsx';
+import type { MacroMail, MailCreated, Provider } from '../components/MailAccounts.tsx';
 import type { MsCreated } from '../components/M365.tsx';
 import { useAuth } from '../App.tsx';
 import { DriveMaps, GroupBulk, LocalAdmins, SoftwareDeploy, StaleAccounts } from './MacroTools.tsx';
@@ -54,6 +56,8 @@ interface OnboardConfig {
   prompt_upn_suffix?: boolean;
   /** Also create a Microsoft 365 account. address is a template for the part before the @. */
   m365?: { enabled: boolean; address: string; domain: string; licences: string[]; usage_location: string };
+  google?: MacroMail;
+  stalwart?: MacroMail;
   fields: OnboardField[];
 }
 
@@ -105,10 +109,12 @@ interface OnboardPreview {
   enabled: boolean;
   must_change: boolean;
   microsoft?: { address: string; warnings: string[] } | null;
+  accounts?: Partial<Record<Provider, { address: string; warnings: string[] }>>;
 }
 
 interface OnboardResult {
   microsoft?: MsCreated;
+  accounts?: Partial<Record<Provider, MailCreated>>;
   done?: boolean;
   dn?: string;
   password?: string;
@@ -179,6 +185,7 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
         <KeyValues items={[['Username', result.preview.sAMAccountName], ['UPN', result.preview.userPrincipalName], ['Groups', result.preview.groups.map(dnName).join(', ') || 'None']]} />
         <PasswordReveal password={result.password} label={result.microsoft?.ok ? 'Temporary password, for AD and Microsoft 365' : undefined} />
         {result.microsoft && <MsOutcome r={result.microsoft} />}
+        {PROVIDERS.map((p) => result.accounts?.[p] && <MailOutcome key={p} p={p} r={result.accounts[p]!} />)}
         {!!result.microsoft && !result.microsoft.ok && <Text>Open the user and use the Microsoft 365 tab to create it.</Text>}
         {!!result.warnings?.length && <Info intent="warning" title="Warnings">{result.warnings.join('\n')}</Info>}
         <div><Button appearance="primary" onClick={() => { setResult(null); setValues({}); }}>Onboard another user</Button></div>
@@ -217,6 +224,7 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
             ['Password', result.preview.password_mode === 'generate' ? 'Generated automatically' : 'As entered'],
             ['Account', `${result.preview.enabled ? 'Enabled' : 'Disabled'}${result.preview.must_change ? ', must change password at first sign-in' : ''}`],
             !!result.preview.microsoft && ['Microsoft 365', [result.preview.microsoft.address, ...result.preview.microsoft.warnings].join('. ')],
+            ...PROVIDERS.map((p): KeyValue => { const a = result.preview.accounts?.[p]; return a ? [MAIL_LABEL[p], [a.address, ...a.warnings].join('. ')] : null; }),
           ]} />
         </Card>
       )}
@@ -240,10 +248,10 @@ function OnboardForm({ macro }: { macro: OnboardMacro }) {
                   columns={[
                     { key: 'i', label: '#', render: (r) => r.i + 1, width: 40 },
                     { key: 'user', label: 'Username', render: (r) => r.preview?.sAMAccountName },
-                    { key: 'status', label: 'Result', render: (r) => (r.done ? <><Badge color="success">Created</Badge>{r.microsoft && !r.microsoft.ok && <ErrText>Microsoft 365: {r.microsoft.error}</ErrText>}</> : r.error || r.missing?.length || r.conflicts?.length ? <ErrText>{r.error || [...(r.missing || []), ...(r.conflicts || [])].join(', ')}</ErrText> : <Badge color="informative">OK to create</Badge>) },
+                    { key: 'status', label: 'Result', render: (r) => (r.done ? <><Badge color="success">Created</Badge>{r.microsoft && !r.microsoft.ok && <ErrText>Microsoft 365: {r.microsoft.error}</ErrText>}{PROVIDERS.map((p) => r.accounts?.[p] && !r.accounts[p]!.ok && <ErrText key={p}>{MAIL_LABEL[p]}: {r.accounts[p]!.error}</ErrText>)}</> : r.error || r.missing?.length || r.conflicts?.length ? <ErrText>{r.error || [...(r.missing || []), ...(r.conflicts || [])].join(', ')}</ErrText> : <Badge color="informative">OK to create</Badge>) },
                     { key: 'password', label: 'Password', render: (r) => (r.password ? <code>{r.password}</code> : '') },
                   ]} />
-                {!bulk.dry && <Button icon={<ArrowDownloadRegular />} onClick={() => bulk.results && download('onboarding-results.csv', toCsv(bulk.results.map((r) => ({ user: r.preview?.sAMAccountName, upn: r.preview?.userPrincipalName, dn: r.dn, password: r.password, microsoft: r.microsoft?.ok ? r.microsoft.address : '', error: r.error || r.microsoft?.error || [...(r.missing || []), ...(r.conflicts || [])].join('; ') })), [{ key: 'user', label: 'sAMAccountName' }, { key: 'upn', label: 'UPN' }, { key: 'dn', label: 'DN' }, { key: 'password', label: 'Password' }, { key: 'microsoft', label: 'Microsoft 365' }, { key: 'error', label: 'Error' }]))}>Download results (contains passwords)</Button>}
+                {!bulk.dry && <Button icon={<ArrowDownloadRegular />} onClick={() => bulk.results && download('onboarding-results.csv', toCsv(bulk.results.map((r) => ({ user: r.preview?.sAMAccountName, upn: r.preview?.userPrincipalName, dn: r.dn, password: r.password, microsoft: r.microsoft?.ok ? r.microsoft.address : '', mail: PROVIDERS.map((p) => (r.accounts?.[p]?.ok ? r.accounts[p]!.address : '')).filter(Boolean).join('; '), error: r.error || r.microsoft?.error || PROVIDERS.map((p) => r.accounts?.[p]?.error).find(Boolean) || [...(r.missing || []), ...(r.conflicts || [])].join('; ') })), [{ key: 'user', label: 'sAMAccountName' }, { key: 'upn', label: 'UPN' }, { key: 'dn', label: 'DN' }, { key: 'password', label: 'Password' }, { key: 'microsoft', label: 'Microsoft 365' }, { key: 'mail', label: 'Google / mail server' }, { key: 'error', label: 'Error' }]))}>Download results (contains passwords)</Button>}
               </>
             )}
           </>
@@ -476,6 +484,7 @@ function OnboardEditor({ m, setM }: { m: OnboardMacro; setM: (m: Macro) => void 
           )}
         </Section>
       )}
+      {PROVIDERS.map((p) => <MacroMailSection key={p} p={p} value={o[p]} onChange={(v) => setO(p, v)} />)}
     </>
   );
 }

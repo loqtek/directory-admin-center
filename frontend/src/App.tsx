@@ -23,6 +23,7 @@ import Settings from './pages/Settings.tsx';
 import Certificates from './pages/Certificates.tsx';
 import Live from './pages/Live.tsx';
 import Microsoft from './pages/Microsoft.tsx';
+import MailAccountsPage from './pages/MailAccountsPage.tsx';
 import FirstRun, { ChangePassword, RequireTotp } from './pages/FirstRun.tsx';
 import type { AuthState, Me, Theme, ThemeMode } from './types.ts';
 
@@ -95,6 +96,8 @@ export default function App() {
                 <Route path="/macros/*" element={<Macros />} />
                 <Route path="/domain/*" element={<Domain />} />
                 <Route path="/microsoft" element={<Microsoft />} />
+                <Route path="/google" element={<MailAccountsPage p="google" key="google" />} />
+                <Route path="/mail" element={<MailAccountsPage p="stalwart" key="stalwart" />} />
                 <Route path="/dns" element={<Dns />} />
                 <Route path="/gpo" element={<Gpo />} />
                 <Route path="/gpo/sysvol" element={<SysvolPage />} />

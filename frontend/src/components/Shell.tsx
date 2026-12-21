@@ -8,7 +8,7 @@ import {
   HomeRegular, PersonRegular, PeopleRegular, DesktopRegular, FolderRegular, DatabaseRegular,
   FlashRegular, BuildingRegular, GlobeRegular, DocumentRegular, ServerRegular, HistoryRegular,
   SettingsRegular, NavigationRegular, SignOutRegular, SearchRegular, ChevronDownRegular, ChevronRightRegular,
-  PulseRegular, CertificateRegular, CloudRegular, PhoneLaptopRegular, GridDotsRegular, WeatherMoonRegular, ArrowRepeatAllRegular,
+  PulseRegular, CertificateRegular, CloudRegular, MailRegular, PeopleTeamRegular, PhoneLaptopRegular, GridDotsRegular, WeatherMoonRegular, ArrowRepeatAllRegular,
 } from '@fluentui/react-icons';
 import { useAuth } from '../App.tsx';
 import { api } from '../api.ts';
@@ -100,7 +100,9 @@ const NAV: NavEntry[] = [
       { to: '/domain/trusts', label: 'Trusts' },
     ],
   },
-  { to: '/microsoft', label: 'Microsoft 365', icon: <CloudRegular /> }, // only shown when a tenant is connected
+  { to: '/microsoft', label: 'Microsoft 365', icon: <CloudRegular /> }, // these three are only shown when connected
+  { to: '/google', label: 'Google Workspace', icon: <PeopleTeamRegular /> },
+  { to: '/mail', label: 'Mail server', icon: <MailRegular /> },
   { to: '/dns', label: 'DNS', icon: <GlobeRegular /> },
   { to: '/dcs', label: 'Domain controllers', icon: <ServerRegular /> },
   {
@@ -122,6 +124,8 @@ const NAV: NavEntry[] = [
   { to: '/audit', label: 'Audit log', icon: <HistoryRegular /> },
   { to: '/settings', label: 'Settings', icon: <SettingsRegular /> },
 ];
+
+const NEEDS: Record<string, string> = { '/microsoft': 'microsoft', '/google': 'google', '/mail': 'stalwart' };
 
 function NavGroup({ item, collapsed, s }: { item: NavBranch; collapsed: boolean; s: ReturnType<typeof useStyles> }) {
   const loc = useLocation();
@@ -245,7 +249,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className={s.navItem} onClick={() => setCollapsed(!collapsed)} role="button" aria-label="Toggle navigation">
             <span className={s.icon}><NavigationRegular /></span>
           </div>
-          {NAV.filter((item) => !('to' in item) || item.to !== '/microsoft' || me.m365).map((item) => ('children' in item ? <NavGroup key={item.label} item={item} collapsed={collapsed} s={s} /> : (
+          {NAV.filter((item) => !('to' in item) || !NEEDS[item.to] || (me.linked || []).includes(NEEDS[item.to])).map((item) => ('children' in item ? <NavGroup key={item.label} item={item} collapsed={collapsed} s={s} /> : (
             <Tooltip key={item.to} content={item.label} relationship="label" positioning="after" visible={collapsed ? undefined : false}>
               <NavLink to={item.to} end={item.end} className={({ isActive }) => `${s.navItem} ${isActive ? s.active : ''}`}>
                 <span className={s.icon}>{item.icon}</span>{!collapsed && item.label}

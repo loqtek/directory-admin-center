@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Button, Checkbox, Radio, RadioGroup, Text, tokens } from '@fluentui/react-components';
+import { Button, Checkbox, Field, Radio, RadioGroup, Text, tokens } from '@fluentui/react-components';
 import { CopyRegular } from '@fluentui/react-icons';
 import { api } from '../api.ts';
 import { ErrorBar, Info, ObjectPicker, OuPicker, SelectField, SimpleDialog, TextField, invalidateOuCache, useUi, useUpnSuffixes } from './common.tsx';
 import { useAuth } from '../App.tsx';
 import { MS_EMPTY, MsFields, MsOutcome, msBody, suggestAddress, useMsOptions } from './M365.tsx';
 import type { MsCreated, MsDraft } from './M365.tsx';
+import { MAIL_EMPTY, MailOutcome, MailSection, PROVIDERS, mailBody, useLinked, useLinkedAccounts, useMailOptions } from './MailAccounts.tsx';
+import type { LinkedAccount, MailCreated, MailDraft, Provider } from './MailAccounts.tsx';
 import { copyText, dnName } from '../util.ts';
 
 /** Props shared by the create/reset dialogs. onDone gets the server's reply. */
@@ -43,27 +45,50 @@ export function ResetPasswordDialog({ dn, open, onClose, onDone }: DialogProps &
   const [unlock, setUnlock] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ password?: string } | null>(null);
+  const [result, setResult] = useState<{ password?: string; accounts?: { provider: string; label: string; address: string; ok: boolean; error?: string }[] } | null>(null);
+  // the same person's Google, Microsoft 365 and mail server accounts
+  const others = useLinkedAccounts(dn, !!open);
+  const [ad, setAd] = useState(true);
+  const [also, setAlso] = useState<string[]>([]);
+  const keyOf = (a: LinkedAccount) => `${a.provider} ${a.id}`;
+  const picked = (others.data || []).filter((a) => !a.error && also.includes(keyOf(a)));
   const submit = async () => {
     setBusy(true); setError(null);
     try {
-      const r = await api.post('/api/users/reset-password', { dn, password: mode === 'manual' ? pw : '', generate: mode === 'generate', must_change: mustChange, unlock });
+      const r = await api.post('/api/users/reset-password', { dn, password: mode === 'manual' ? pw : '', generate: mode === 'generate', must_change: mustChange, unlock, ad, also: picked.map((a) => ({ provider: a.provider, id: a.id })) });
       setResult(r); onDone?.();
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
-  const close = () => { setResult(null); setPw(''); setError(null); onClose(); };
+  const close = () => { setResult(null); setPw(''); setError(null); setAlso([]); setAd(true); onClose(); };
   return (
     <SimpleDialog open={open} onClose={close} title={`Reset password — ${dnName(dn || '')}`}
-      actions={result ? <Button appearance="primary" onClick={close}>Done</Button> : <><Button appearance="primary" disabled={busy || (mode === 'manual' && !pw)} onClick={submit}>Reset password</Button><Button onClick={close}>Cancel</Button></>}>
-      {result ? (result.password ? <PasswordReveal password={result.password} /> : <Info intent="success">Password updated.</Info>) : (
+      actions={result ? <Button appearance="primary" onClick={close}>Done</Button> : <><Button appearance="primary" disabled={busy || (mode === 'manual' && !pw) || (!ad && !picked.length)} onClick={submit}>{busy ? 'Changing…' : 'Reset password'}</Button><Button onClick={close}>Cancel</Button></>}>
+      {result ? (
         <>
+          {result.password ? <PasswordReveal password={result.password} /> : <Info intent="success">Password updated.</Info>}
+          {!!result.accounts?.length && ad && <Info intent="success" title="Active Directory">Changed</Info>}
+          {result.accounts?.map((a) => <Info key={a.provider + a.address} intent={a.ok ? 'success' : 'error'} title={`${a.label} ${a.address}`}>{a.ok ? 'Changed' : `Not changed: ${a.error}`}</Info>)}
+        </>
+      ) : (
+        <>
+          {!!others.data?.length && (
+            <Field label="Change the password of">
+              <div>
+                <div><Checkbox label="Active Directory" checked={ad} onChange={(_, d) => setAd(!!d.checked)} /></div>
+                {others.data.map((a) => (
+                  <div key={keyOf(a)}><Checkbox disabled={!!a.error || a.password !== true} checked={also.includes(keyOf(a))} onChange={(_, d) => setAlso(d.checked ? [...also, keyOf(a)] : also.filter((x) => x !== keyOf(a)))}
+                    label={<span>{a.label}{a.address ? ` · ${a.address}` : ''}{(a.error || a.password !== true) && <Text size={200} block style={{ color: tokens.colorNeutralForeground3 }}>{a.error || a.password}</Text>}</span>} /></div>
+                ))}
+              </div>
+            </Field>
+          )}
           <RadioGroup value={mode} onChange={(_, d) => setMode(d.value as 'generate' | 'manual')}>
             <Radio value="generate" label="Automatically create a password" />
             <Radio value="manual" label="Let me create the password" />
           </RadioGroup>
           {mode === 'manual' && <TextField label="Password" type="password" value={pw} onChange={setPw} />}
           <Checkbox label="Require this user to change their password when they first sign in" checked={mustChange} onChange={(_, d) => setMustChange(!!d.checked)} />
-          <Checkbox label="Unlock the account" checked={unlock} onChange={(_, d) => setUnlock(!!d.checked)} />
+          <Checkbox label="Unlock the account" checked={unlock} disabled={!ad} onChange={(_, d) => setUnlock(!!d.checked)} />
           <ErrorBar error={error} />
         </>
       )}
@@ -106,7 +131,7 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
   const [u, setU] = useState(empty);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ dn: string; password?: string; warnings?: string[]; microsoft?: MsCreated } | null>(null);
+  const [result, setResult] = useState<{ dn: string; password?: string; warnings?: string[]; microsoft?: MsCreated; accounts?: Partial<Record<Provider, MailCreated>> } | null>(null);
   // A Microsoft 365 account next to the AD one, when a tenant is connected
   const { me } = useAuth();
   const [ms, setMs] = useState(false);
@@ -117,6 +142,12 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
   const [mailLocal, mailDomain] = u.attributes.mail.toLowerCase().split('@');
   const msV = { ...msDraft, domain: msDraft.domain || (mo?.domains.some((d) => d.name === mailDomain && !d.federated) ? mailDomain : '') };
   const msSuggested = mailLocal || suggestAddress(u.givenName, u.sn, u.sAMAccountName);
+  // and/or one at Google or on the mail server
+  const has = { google: useLinked('google'), stalwart: useLinked('stalwart') };
+  const mOpts = { google: useMailOptions('google', has.google && !!open), stalwart: useMailOptions('stalwart', has.stalwart && !!open) };
+  const [mails, setMails] = useState<Record<Provider, MailDraft>>({ google: MAIL_EMPTY, stalwart: MAIL_EMPTY });
+  const mailV = (p: Provider): MailDraft => ({ ...mails[p], domain: mails[p].domain || mailDomain || '' });
+  const wanted = PROVIDERS.filter((p) => mails[p].on && mOpts[p].data);
   // With extra sign-in suffixes, the UPN is picked as name + suffix; otherwise it's one free-text field as before.
   const suffixes = useUpnSuffixes();
   const pickSuffix = !!suffixes?.suffixes.length;
@@ -130,17 +161,32 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
     }
     return n;
   });
-  const close = () => { setU(empty); setUpnName(''); setUpnSuffix(''); setMs(false); setMsDraft(MS_EMPTY); setResult(null); setError(null); onClose(); };
+  const close = () => { setU(empty); setUpnName(''); setUpnSuffix(''); setMs(false); setMsDraft(MS_EMPTY); setMails({ google: MAIL_EMPTY, stalwart: MAIL_EMPTY }); setResult(null); setError(null); onClose(); };
   const submit = async () => {
     setBusy(true); setError(null);
     try {
       const name = upnName.trim() || u.sAMAccountName;
       const upn = pickSuffix ? (name ? `${name}@${upnSuffix || suffixes?.domain}` : '') : u.userPrincipalName;
       const body = { ...u, userPrincipalName: upn, attributes: Object.fromEntries(Object.entries(u.attributes).filter(([, v]) => v)) };
-      const r = await api.post('/api/users', { ...body, ...(ms && mo ? { microsoft: msBody(mo, msV, msSuggested), same_password: samePw } : {}) });
+      const r = await api.post('/api/users', { ...body, ...(ms && mo ? { microsoft: msBody(mo, msV, msSuggested), same_password: samePw } : {}),
+        accounts: Object.fromEntries(wanted.map((p) => [p, mailBody(mOpts[p].data!, mailV(p), msSuggested)])), same_password: samePw });
       setResult(r); onDone?.(r);
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
+  const retryMail = async (p: Provider) => {
+    const o = mOpts[p].data;
+    if (!o || !result) return;
+    setBusy(true);
+    const refused = /password|weak/i.test(result.accounts?.[p]?.error || '');
+    let r: MailCreated;
+    try {
+      r = await api.post<MailCreated>(`/api/${p}/users`, { ...mailBody(o, mailV(p), msSuggested), displayName: u.displayName, givenName: u.givenName, surname: u.sn, jobTitle: u.attributes.title, department: u.attributes.department,
+        password: samePw && !refused ? result.password || u.password : '', must_change: u.must_change, enabled: u.enabled, dn: result.dn });
+    } catch (e) { r = { ok: false, address: '', error: (e as Error).message, warnings: [] }; } finally { setBusy(false); }
+    setResult({ ...result, accounts: { ...result.accounts, [p]: r } });
+  };
+  // whose first password is the one shown at the top
+  const shared = result ? [result.microsoft?.ok && !result.microsoft.password && 'Microsoft 365', ...PROVIDERS.map((p) => { const r = result.accounts?.[p]; return r?.ok && !r.password && (p === 'google' ? 'Google' : 'email'); })].filter(Boolean) : [];
   const retryMs = async () => {
     if (!mo || !result) return;
     setBusy(true);
@@ -158,9 +204,10 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
       {result ? (
         <>
           <Info intent="success" title="User created">{result.dn}</Info>
-          <PasswordReveal password={result.password} label={result.microsoft?.ok && !result.microsoft.password ? 'Temporary password, for AD and Microsoft 365' : undefined} />
+          <PasswordReveal password={result.password} label={shared.length ? `Temporary password, for AD and ${shared.join(' and ')}` : undefined} />
           {!!result.warnings?.length && <Info intent="warning" title="Some group memberships failed">{result.warnings.join('; ')}</Info>}
           {result.microsoft && <MsOutcome r={result.microsoft} onRetry={retryMs} busy={busy} />}
+          {PROVIDERS.map((p) => result.accounts?.[p] && <MailOutcome key={p} p={p} r={result.accounts[p]!} onRetry={() => retryMail(p)} busy={busy} />)}
         </>
       ) : (
         <>
@@ -206,10 +253,15 @@ export function NewUserDialog({ open, onClose, onDone, defaultParent }: DialogPr
               {ms && mo && (
                 <>
                   <MsFields o={mo} v={msV} onChange={setMsDraft} suggested={msSuggested} />
-                  <Checkbox label="Same temporary password as in AD" checked={samePw} onChange={(_, d) => setSamePw(!!d.checked)} />
-                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>The two accounts aren't linked: changing one password later doesn't change the other. The address also goes into the AD user's Email field.</Text>
                 </>
               )}
+            </>
+          )}
+          {PROVIDERS.map((p) => has[p] && <MailSection key={p} p={p} o={mOpts[p].data} error={mOpts[p].error} v={mailV(p)} onChange={(v) => setMails((m) => ({ ...m, [p]: v }))} suggested={msSuggested} />)}
+          {((ms && mo) || wanted.some((p) => !mOpts[p].data!.linked)) && (
+            <>
+              <Checkbox label="Same temporary password as in AD" checked={samePw} onChange={(_, d) => setSamePw(!!d.checked)} />
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>The accounts aren't linked: if someone changes one password later, the others stay. Reset password on the AD user can change them together. The address also goes into the AD user's Email field.</Text>
             </>
           )}
           <ErrorBar error={error} />

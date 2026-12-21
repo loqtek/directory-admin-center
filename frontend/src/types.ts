@@ -104,6 +104,8 @@ export interface Me {
   needs_setup?: boolean;
   /** A Microsoft 365 tenant is connected and this person may manage its accounts. */
   m365?: boolean;
+  /** The connected account providers this person may manage: google, microsoft, stalwart. */
+  linked?: string[];
   [key: string]: any;
 }
 
