@@ -39,6 +39,7 @@ export function PasswordReveal({ password, label = 'Temporary password' }: { pas
 }
 
 export function ResetPasswordDialog({ dn, open, onClose, onDone }: DialogProps & { dn: string | null | undefined }) {
+  const [name] = useState(dnName(dn || '')); // the list forgets its selection when it reloads after the change
   const [mode, setMode] = useState<'generate' | 'manual'>('generate');
   const [pw, setPw] = useState('');
   const [mustChange, setMustChange] = useState(true);
@@ -61,7 +62,7 @@ export function ResetPasswordDialog({ dn, open, onClose, onDone }: DialogProps &
   };
   const close = () => { setResult(null); setPw(''); setError(null); setAlso([]); setAd(true); onClose(); };
   return (
-    <SimpleDialog open={open} onClose={close} title={`Reset password — ${dnName(dn || '')}`}
+    <SimpleDialog open={open} onClose={close} title={`Reset password — ${name}`}
       actions={result ? <Button appearance="primary" onClick={close}>Done</Button> : <><Button appearance="primary" disabled={busy || (mode === 'manual' && !pw) || (!ad && !picked.length)} onClick={submit}>{busy ? 'Changing…' : 'Reset password'}</Button><Button onClick={close}>Cancel</Button></>}>
       {result ? (
         <>

@@ -199,7 +199,8 @@ def _check(r: Remote, b: HostIn):
         j._check(checks, "ip", "IP address", "ok", f"{ip}. Make sure it never changes: clients and other DCs will use it.")
         busy = _in_the_way(f.get("listen", ""), ip, j.DC_PORTS | {b.ssh_port})
         j._check(checks, "ports", "Ports free on that address", "fail" if busy else "ok",
-                 "In use on the host: " + ", ".join(map(str, busy)) + ". Another DNS, web or file server there? A DC needs these ports itself." if busy
+                 f"{b.ssh_port} is in use on the host. Choose another SSH port for the container." if busy == [b.ssh_port]
+                 else "In use on the host: " + ", ".join(map(str, busy)) + ". Another DNS, web or file server there? A DC needs these ports itself." if busy
                  else f"DNS, Kerberos, LDAP, SMB and the others, and {b.ssh_port} for SSH into the container")
     fwd = b.dns_forwarder.strip() or f.get("dns", "")
     facts["forwarder"] = fwd

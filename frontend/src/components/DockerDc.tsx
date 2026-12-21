@@ -13,7 +13,7 @@ export interface PreparedDc { prepared: string; name: string; host: string; cont
 interface HostCheck { ok: boolean; checks: CheckItem[]; facts: { ip?: string; name?: string; ips?: string[] }; host_key: string; fingerprint: string }
 
 const grid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, alignItems: 'start' };
-const EMPTY = { host: '', port: '22', username: 'root', auth: 'password', password: '', private_key: '', passphrase: '', name: '', ip: '', ssh_port: '2222', dns_forwarder: '' };
+const EMPTY = { host: '', port: '22', username: 'root', auth: 'password', password: '', private_key: '', passphrase: '', name: '', ip: '', ssh_port: '2222' };
 const rmCommand = (c: string) => `docker rm -f ${c}; docker volume rm $(docker volume ls -q --filter name=^${c}_)`;
 
 /** Where the new DC runs: on a server, or in a container. */
@@ -47,7 +47,7 @@ export function DockerServer({ value, onReady }: { value: PreparedDc | null; onR
   const body = () => ({ ...v, port: Number(v.port) || 22, ssh_port: Number(v.ssh_port) || 2222 });
   const check = () => run(async () => { setPre(null); setKeyOk(false); setPre(await api.post<HostCheck>('/api/replication/docker-dc/check', body())); });
   const create = () => run(async () => { setJobId((await api.post<{ job: string }>('/api/replication/docker-dc/create', { ...body(), host_key: pre!.host_key })).job); });
-  const compose = () => run(async () => { setFile(await api.post('/api/replication/docker-dc/compose', { name: v.name, ip: v.ip, ssh_port: Number(v.ssh_port) || 2222, dns_forwarder: v.dns_forwarder })); });
+  const compose = () => run(async () => { setFile(await api.post('/api/replication/docker-dc/compose', { name: v.name, ip: v.ip, ssh_port: Number(v.ssh_port) || 2222 })); });
   const forget = async (p: PreparedDc) => { try { await api.del(`/api/replication/docker-dc/prepared/${p.prepared}`); waiting.reload(); if (value?.prepared === p.prepared) onReady(null); } catch (e) { notify.error(e); } };
   const result = job?.result as unknown as PreparedDc | undefined;
 
@@ -84,7 +84,6 @@ export function DockerServer({ value, onReady }: { value: PreparedDc | null; onR
         <TextField label="Name of the new DC" required value={v.name} onChange={set('name')} placeholder="dc3" hint="Not the host's own name" />
         <TextField label={how === 'compose' ? 'IP address of the host' : 'IP address (optional)'} required={how === 'compose'} value={v.ip} onChange={set('ip')} placeholder={how === 'compose' ? '10.0.0.10' : 'The one you connect to'} hint="If the host has several: the one for the DC" />
         <TextField label="SSH port of the container" value={v.ssh_port} onChange={set('ssh_port')} hint="22 stays the host's" />
-        <TextField label="DNS forwarder (optional)" value={v.dns_forwarder} onChange={set('dns_forwarder')} placeholder="The host's DNS server" hint="IP address for internet names" />
       </div>
       <RadioGroup value={how} onChange={(_, d) => { setHow(d.value as 'ssh' | 'compose'); setError(null); setFile(null); }}>
         <Radio value="ssh" label="Let the console start it, over SSH to the Docker host" />

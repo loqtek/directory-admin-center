@@ -338,7 +338,7 @@ export default function FirstRun() {
           </Card>
           <Card className={s.choice} onClick={() => setMode('new')}>
             <CardHeader image={<ServerRegular fontSize={28} />} header={<Text weight="semibold" size={400}>No, create one</Text>} />
-            <Text>You have a fresh Debian or Ubuntu server. The console installs Samba and sets up a new domain on it over SSH.</Text>
+            <Text>You have a fresh Debian or Ubuntu server, or a Linux host with Docker. The console sets up Samba and a new domain on it over SSH.</Text>
             <div><Badge appearance="tint" color="informative">Needs SSH</Badge></div>
           </Card>
         </div>
